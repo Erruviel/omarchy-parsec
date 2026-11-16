@@ -125,7 +125,7 @@ editor offers a dropdown of your macros). Then:
 - **Macro** in the panel, or `parsec-multi macro-toggle <name>`, starts the
   instance's own run; pressing again stops only that run.
 - `parsec-multi macro-toggle active` does it for the instance whose window has
-  focus. That is what the `Pause` key below runs.
+  focus. That is what the `F7` key below runs.
 - `omarchy-macro stop` ends every run (`Insert` below).
 
 An instance with its own X server keeps its macro running whatever has focus.
@@ -269,13 +269,20 @@ o.window({ class = "org.freedesktop.Xwayland", title = "^Xwayland on :[0-9]+.*$"
 hl.config({ misc = { render_unfocused_fps = 60 } })
 ```
 
-`~/.config/hypr/bindings.lua`:
+`~/.config/hypr/bindings.lua` (`parsec-setup keys` adds these, but `Insert`):
 
 ```lua
 -- Start/stop the macro of the Parsec instance whose window has focus.
--- Pause is Fn+B on Dell keyboards.
-o.bind("Pause", "Toggle the macro of this Parsec instance",
+o.bind("F7", "Toggle the macro of this Parsec instance",
   "parsec-multi macro-toggle active", { dont_inhibit = true, allow_input_capture = true })
+
+-- Gamekeeper mode, level mode, and teaching the mob in front of the character.
+o.bind("F8", "Toggle Gamekeeper mode of this Parsec instance",
+  "parsec-multi guard-toggle active spot", { dont_inhibit = true, allow_input_capture = true })
+o.bind("F10", "Toggle level mode of this Parsec instance",
+  "parsec-multi guard-toggle active level", { dont_inhibit = true, allow_input_capture = true })
+o.bind("F9", "Teach the mob in front of this Parsec instance",
+  "parsec-multi mob-teach active", { dont_inhibit = true, allow_input_capture = true })
 
 -- Stop every macro.
 o.bind("Insert", "Stop macro", "omarchy-macro stop",

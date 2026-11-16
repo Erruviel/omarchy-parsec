@@ -55,8 +55,8 @@ enable_widget() { # plugin id
 # bound to parsec-multi there yet. Modifier-free, and kept working while
 # Parsec has the keyboard captured.
 KEYS=(
-  "Pause|Toggle the macro of this Parsec instance|parsec-multi macro-toggle active"
-  "XF86Launch3|Toggle Gamekeeper mode of this Parsec instance|parsec-multi guard-toggle active spot"
+  "F7|Toggle the macro of this Parsec instance|parsec-multi macro-toggle active"
+  "F8|Toggle Gamekeeper mode of this Parsec instance|parsec-multi guard-toggle active spot"
   "F9|Teach the mob in front of this Parsec instance|parsec-multi mob-teach active"
   "F10|Toggle level mode of this Parsec instance|parsec-multi guard-toggle active level"
   "Scroll_Lock|Next Parsec window|parsec-multi focus-next"
@@ -65,12 +65,19 @@ KEYS=(
 keys() {
   local hypr=$CONFIG/hypr bind=$CONFIG/hypr/bindings.lua main=$CONFIG/hypr/hyprland.lua added=0 k key desc cmd
   [[ -f $bind && -f $main ]] || { echo "   no $bind or $main: is this Omarchy?" >&2; return 1; }
+  # The macro and the Gamekeeper were Pause (Fn+B) and XF86Launch3 (Fn+G) at
+  # first: off with those, F7 and F8 take over.
+  if grep -q -E '^o\.bind\("(Pause|XF86Launch3)".*parsec-multi' "$bind"; then
+    cp --backup=numbered "$bind" "$bind.bak"
+    sed -i -E '/^o\.bind\("(Pause|XF86Launch3)".*parsec-multi/d' "$bind"
+    echo "   Pause and XF86Launch3 (Fn+B, Fn+G) removed: now F7 and F8"
+  fi
   for k in "${KEYS[@]}"; do
     IFS='|' read -r key desc cmd <<<"$k"
     if grep -q "^o\.bind(\"$key\".*parsec-multi" "$bind"; then
       continue
     fi
-    ((added == 0)) && cp --backup=numbered "$bind" "$bind.bak" && printf '\n-- omarchy-parsec hotkeys (parsec-setup): Pause = Fn+B, XF86Launch3 = Fn+G\n-- and Scroll_Lock = Fn+S on Dell keyboards.\n' >>"$bind"
+    ((added == 0)) && cp --backup=numbered "$bind" "$bind.bak" && printf '\n-- omarchy-parsec hotkeys (parsec-setup): F7 macro, F8 Gamekeeper, F9 teach a mob,\n-- F10 level mode, Scroll_Lock (Fn+S on Dell keyboards) next Parsec window.\n' >>"$bind"
     printf 'o.bind("%s", "%s", "%s", { dont_inhibit = true, allow_input_capture = true })\n' "$key" "$desc" "$cmd" >>"$bind"
     added=$((added + 1))
     echo "   $key: $cmd"
