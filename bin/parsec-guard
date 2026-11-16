@@ -86,6 +86,8 @@ MOBS_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~
 MOB_HUE_TOL = 8  # degrees of hue either side of the taught name's (14 lets yellow-green grass in)
 MOB_WIDTH_TOL = 0.14  # of the taught width
 MOB_SHAPE_MIN = 0.55  # correlation of the text shape with the taught one
+PALE_GROUND = 0.25  # saturation of a white or grey ground (snow, and the grey hides of the snow mobs behind their names)
+PALE_SAT = 0.3  # a name on such a ground: this much more saturated than it, however dark
 VIVID = 0.75  # saturation of a deep-coloured name (dark red): may be darker than its ground
 TEACH_LIT = 120  # lit pixels of a name reach at least this when taught (dark red ones about 140)
 # The gold "Revive" button of the death window (the new UI of October 2026),
@@ -111,7 +113,11 @@ KEEPER_AIM = math.radians(4)  # his name farther aside than this gets a turn on 
 KEEPER_FAR = 150  # px at 1080p: his feet this far above the character's, he is well ahead
 KEEPER_BODY = 275  # px at 1080p from his name to his feet at the most (right by the camera)
 CHAR_FEET = 141  # px at 1080p below the crosshair: the character's own feet
-KEEPER_STEP = 215  # px at 1080p: he is within a couple of metres (name 240 px over the crosshair just before contact, on a film): steps and swings, it ran past him otherwise
+KEEPER_LOOK, KEEPER_STEP_RUN = 0.35, 0.2  # s: from KEEPER_STEP on, a look, then a step at him
+KEEPER_HOLD_D = 215  # px: this near, his name lost or numbers showing, it stands and hits; farther the numbers may be a Mimic's and a lost name is no contact (stood 3 s at 270 px and died, 20:09, 21:22)
+KEEPER_HITTING = 0.6  # s since the last number: it is hitting, no step
+KEEPER_STEP_AIM = math.radians(35)  # he is this near the way it faces: a step at him (at 12 it stood 4 s 230-300 px off him while he kept 15-25 degrees aside, 15:43)
+KEEPER_STEP = 300  # px at 1080p: he is within a couple of metres: right in front his legs hide behind the character and his feet read 265-280 px off while it touched him (15:37), so from here on: steps, looks, swings
 KEEPER_SKILL = 550  # px at 1080p: about its 6 m across the picture (some 150 px a metre by the character's height)
 FILM_EVERY = 0.25  # s between pictures of the film of a fight
 FILM_FRAMES = 120  # 30 s of them
@@ -134,8 +140,6 @@ KEEPER_NAME_FAR = -80  # px at 1080p from the crosshair: his name above this: he
 KEEPER_BIG = 146  # px at 1080p from his name to his feet: as tall as this he is about in reach, whatever the camera (films: 155-210 some 4 m off, 310 or more at contact)
 KEEPER_TOUCH_DX = 300  # px at 1080p: farther aside he is not at hand, however low his feet show (films: 120-260 at contact; 669 stood for it at 01:29, 5 m off)
 KEEPER_BRAKE = 430  # px at 1080p: from here on it comes up to him in short runs (he runs at it too: at 330 it went by, 11:07)
-BRAKE_RUN, BRAKE_LOOK = 0.45, 0.4  # s
-BRAKE_CHECK, BRAKE_GAIN, BRAKE_FREE = 1.5, 30, 2.5  # every so many s it has to have come so many px nearer, or it runs freely for so long
 KEEPER_HOLD = 1.2  # s after he last stood right by it that it stays with him, whatever his feet or his place across the picture read: close to the camera a step of his throws him 500 px aside, and it ran off (vm2, 23:23)
 KEEPER_SMALL = 67  # px at 1080p from his name to his feet: shorter than this he is still far off, whatever the camera (films: 47-108 far off, 190 or more by the character)
 KEEPER_NAME_FEET = 25  # px from such a name to where his feet show (measured: name -275, feet -236)
@@ -181,19 +185,19 @@ LOCK_RADIUS = 160  # px at 1080p a locked mob may move between two looks
 LOCK_LOST = 1.0  # s without the locked mob before it counts as dead or gone
 WOUNDED_BONUS = 250  # px at 1080p nearer than it is that a wounded mob counts
 PX_PER_M = 38  # px at 1080p per metre on the ground, from above
+COORD_SPOT_MIN = 0.85  # fit of the plain reading a spot is saved with (right ones 0.87-0.92)
 COORD_START_MIN = 0.7  # fit of a plain reading good enough for the spot when a chase starts before anything surer (vm2 09:26: 0.75, the spot then saved 28 units off, where the chase got to)
-COORD_NEAR_SURE = 0.82  # a fit near the last position this good needs no second look
 COORD_NEAR_MIN = 0.64  # fit of a number near the last position (right ones 0.82+, none else over 0.61)
 RANGE_MARGIN = 8.0  # units short of the range that walking stops
 COORD_MAX = 4500  # no coordinate seen so far passed 3500
 COORD_NO_DIGIT = 0.4  # of the brightest digit: darker than this, that place is empty (measured 0.13-0.2 empty, 0.81 and more with a digit)
 COORD_STILL = 5  # the same weak reading this many times running: believed while nothing else is known
-COORD_STILL_MIN = 0.6
+COORD_STILL_MIN = 0.72  # at 0.6-0.64 a misread repeats as steadily as a right one: spots of 3337 for 3137 and 4304, 1147 for 3131, 1347 (3.11)
 COORD_ALONE_MIN = 0.78  # fit of a plain reading (still 0.84+, nothing else over 0.7)
-COORD_BOXES = ((0.86, 0.08, 1.0, 0.26), (0.2, 0.6, 0.5, 0.95), (0.15, 0.03, 1.0, 0.85))  # game-picture fractions searched for the "x, y" line: the corner, by the HP bars (a game restart puts the minimap there), else everywhere
+COORD_BOXES = ((0.86, 0.08, 1.0, 0.26), (0.2, 0.6, 0.5, 0.95), (0.0, 0.0, 1.0, 1.0))  # game-picture fractions searched for the "x, y" line: the corner, by the HP bars, then anywhere (the minimap can be dragged)
 STREAM_LAG = 0.25  # s for a turn sent to show in the picture (measured 0.15 at 30 frames a second; 0.6 and more only at the 1 fps of a window not rendered)
 HOME_OK = 1.5  # units from home that count as back: the very spot, or the next whole coordinate, also aslant
-HOME_CLOSE = 3.0  # units from home where a step that shows no change ends the walk: there, not blocked
+HOME_CLOSE = 3.0  # units from home where a step that shows no change ends the walk: there, not blocked; and no walk back starts nearer (at 1.5 it walked, "got there" at 2.2 and walked again every 3 s, vm1 14.11)
 HOME_NEAR = 16.0  # units from home from where it goes in short steps
 RUN_SPEED = 8.0  # units a second (measured on main: 25 in 3 s)
 HEADING_RUN = 14.0  # units run straight before the way is read off the coordinates: at 6 a misread of 3 turned it round (23:49)
@@ -620,7 +624,12 @@ def text_plates(game: np.ndarray, mask: np.ndarray, scale: float, width: tuple[f
                 continue
             sat_in, sat_out = float(sat[mask[box]].mean()), float(sat[behind].mean())
             pop = float(inside.mean()) - float(bright[behind].mean())
-            if pop < TEXT_CONTRAST and not (sat_in >= VIVID and sat_in - sat_out >= 0.3):
+            # On snow a dull green name is darker than the ground, and far more
+            # coloured than its white (vm2, 14.11).
+            # Its letters' dark rim is no part of the ground: the light pixels only.
+            light = behind & (bright >= 110)
+            sat_light = float(sat[light].mean()) if light.any() else 1.0
+            if pop < TEXT_CONTRAST and not (sat_in >= VIVID and sat_in - sat_out >= 0.3) and not (sat_light <= PALE_GROUND and sat_in - sat_light >= PALE_SAT):
                 continue
         plates.append({"x": x, "y": y, "w": w, "h": h, "pixels": px})
     return plates
@@ -697,6 +706,15 @@ def load_mobs() -> list[dict]:
     return mobs
 
 
+def pale_around(game: np.ndarray, p: dict, mask: np.ndarray) -> bool:
+    """White or grey ground round a plate (snow)."""
+    box = (slice(max(p["y"] - 3, 0), p["y"] + p["h"] + 3), slice(max(p["x"] - 3, 0), p["x"] + p["w"] + 3))
+    px = game[box].astype(np.int32)
+    sat = (px.max(axis=2) - px.min(axis=2)) / np.maximum(px.max(axis=2), 1)
+    behind = ~mask[box] & (px.max(axis=2) >= 110)  # not the letters' dark rim
+    return bool(behind.any()) and float(sat[behind].mean()) <= PALE_GROUND
+
+
 def teach(screen: Screen, instance: str) -> int:
     """Learn the mob the character is looking at: the name plate nearest the
     crosshair, of any colour. The character should stand as close as it
@@ -720,13 +738,14 @@ def teach(screen: Screen, instance: str) -> int:
             # A bar (the HP bar over the character) is solid or tall; a name
             # is one line of text, 8-12 px at 1080p.
             # The shortest name ("Lv. 1 X") is some 30 px wide.
-            if not 0.1 <= fill <= 0.7 or p["h"] > 14 * scale or p["w"] < 30 * scale:
+            if not 0.1 <= fill <= 0.7 or not 5 * scale <= p["h"] <= 14 * scale or p["w"] < 30 * scale:
                 continue
             # Dim lit pixels pass only for a deep colour (dark red names), not
             # for pale grass or a shaded part of a name.
             reg = (slice(p["y"], p["y"] + p["h"]), slice(p["x"], p["x"] + p["w"]))
             _, v90, rgb_mean = plate_colour(game[reg], m[reg])
-            if v90 < 170 and (max(rgb_mean) - min(rgb_mean)) / max(max(rgb_mean), 1) < VIVID:
+            vivid = (max(rgb_mean) - min(rgb_mean)) / max(max(rgb_mean), 1)
+            if v90 < 170 and vivid < VIVID and not (vivid >= PALE_SAT and pale_around(game, p, m)):
                 continue
             dx, dy = p["x"] + p["w"] / 2 - gw / 2, p["y"] + p["h"] / 2 - gh / 2
             if dx * dx + dy * dy > (0.45 * gh) ** 2:
@@ -1081,9 +1100,15 @@ def _cell(gray: np.ndarray, x: float, top: int, bot: int, w: int = 7, grid: tupl
         return np.zeros(gw * gh, np.float32)
     frac = x - x0
     sub = (1 - frac) * sub[:, :-1] + frac * sub[:, 1:]
-    ys = np.linspace(0, sub.shape[0], gh + 1)
-    xs = np.linspace(0, sub.shape[1], gw + 1)
-    out = np.array([[sub[int(ys[i]) : max(int(ys[i + 1]), int(ys[i]) + 1), int(xs[j]) : max(int(xs[j + 1]), int(xs[j]) + 1)].mean() for j in range(gw)] for i in range(gh)])
+    # Each grid cell's mean from an integral image: the same cells as one
+    # .mean() each, which took 1.8 ms a cell and the reading 0.25 s (14.11).
+    r0 = np.linspace(0, sub.shape[0], gh + 1).astype(int)
+    c0 = np.linspace(0, sub.shape[1], gw + 1).astype(int)
+    r1, c1 = np.maximum(r0[1:], r0[:-1] + 1), np.maximum(c0[1:], c0[:-1] + 1)
+    r0, c0 = r0[:-1], c0[:-1]
+    ii = np.pad(sub.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    total = ii[r1][:, c1] - ii[r0][:, c1] - ii[r1][:, c0] + ii[r0][:, c0]
+    out = total / np.outer(r1 - r0, c1 - c0)
     out -= out.mean()
     n = np.linalg.norm(out)
     return (out / n if n else out).ravel()
@@ -1091,6 +1116,8 @@ def _cell(gray: np.ndarray, x: float, top: int, bot: int, w: int = 7, grid: tupl
 
 COORD_AT = None  # the bit of the game picture the "x, y" was last found in
 COORD_MISSES = 0  # readings in a row that found nothing there
+COORD_FULL_AT = 0.0  # when the whole picture was last searched for the "x, y"
+COORD_FULL_EVERY = 10.0  # s between such searches
 
 
 def _coord_line(sub: np.ndarray, mx: np.ndarray, mn: np.ndarray, neutral: np.ndarray, by: int, bx: int, bh: int, bw: int, gh: int) -> tuple[np.ndarray, int, int, int] | None:
@@ -1146,8 +1173,12 @@ def _glyph_spans(gray: np.ndarray, top: int, bot: int, cx: int) -> list[tuple[in
         elif not on and start is not None:
             groups.append((start, x - 1))
             start = None
-    left = [g for g in groups if g[1] < cx - 1][-4:]
-    right = [g for g in groups if g[0] > cx + 1][:4]
+    # The comma: the narrow group over the column its foot was found in. A 7
+    # ends right by it, and a fixed gap of one column lost it (3137, main 15:20).
+    comma = [g for g in groups if g[0] - 1 <= cx <= g[1] + 1 and g[1] - g[0] <= 2]
+    lo, hi = (comma[0][0], comma[0][1]) if comma else (cx - 1, cx + 1)
+    left = [g for g in groups if g[1] < lo][-4:]
+    right = [g for g in groups if g[0] > hi][:4]
     if len(left) < 4 or len(right) < 4:
         return None
     return left + right
@@ -1218,7 +1249,10 @@ def _number_near(sc: np.ndarray, centre: int, reach: int, before_comma: bool) ->
     for n in range(max(centre - reach, 0), min(centre + reach, 9999) + 1):
         text = str(n)
         at = 4 - len(text) if before_comma else 0
-        f = sum(float(sc[at + i, int(c)]) for i, c in enumerate(text)) / len(text)
+        fits = [float(sc[at + i, int(c)]) for i, c in enumerate(text)]
+        # Held down by the worst digit, as a plain reading is: by the mean
+        # alone 1296 passed as 1796 at 0.82+ and the spot was saved 500 units off (14:55).
+        f = min(sum(fits) / len(fits), min(fits) + 0.2)
         if f > fit:
             best, fit = n, f
     return best, fit
@@ -1240,27 +1274,35 @@ def read_coords(rgb: np.ndarray, near: tuple[int, int] | None = None, reach: int
     # The minimap is not always in its corner (after a restart the game has
     # had it by the HP bars): found once, then only that bit is looked at.
     global COORD_AT, COORD_MISSES, COORD_SPLIT
+    global COORD_FULL_AT
     best, hit = None, None
-    for box in ((COORD_AT,) if COORD_AT else COORD_BOXES):
-        r = _read_coords_in(rgb, box, near, reach)
-        if r is not None and (best is None or r[0][2] > best[2]):
-            best, hit = r
-        if best is not None and best[2] >= COORD_NEAR_MIN:
-            break
-    if COORD_AT or hit is not None:
+    boxes = (COORD_AT,) if COORD_AT else COORD_BOXES
+    if not COORD_AT and time.time() - COORD_FULL_AT < COORD_FULL_EVERY:
+        boxes = COORD_BOXES[:-1]  # the whole picture takes 2 s: now and then only, or the bot stands (0.3 frames a second, vm2 14.11)
+    elif not COORD_AT:
+        COORD_FULL_AT = time.time()
+    for box in boxes:
         # A 1 is narrow, so the digits beside it sit off their places: 3191
-        # read as 3139, 3181 as 3481. Look again, each digit where the gaps
-        # put it; the better fit wins.
-        COORD_SPLIT = True
-        r = _read_coords_in(rgb, COORD_AT or _coord_box(hit), near, reach)
+        # read as 3139, 3181 as 3481. Each place read both ways, each digit
+        # also where the gaps put it; the better fit wins. Both in the same
+        # box: split only round the plain way's best, it read a patch of the
+        # snow map's minimap and never the numbers under it (vm2, 14.11).
+        for split in (False, True):
+            COORD_SPLIT = split
+            r = _read_coords_in(rgb, box, near, reach)
+            if r is not None and (best is None or r[0][2] > best[2]):
+                best, hit = r
         COORD_SPLIT = False
-        if r is not None and (best is None or r[0][2] > best[2]):
-            best, hit = r
+        if best is not None and best[2] >= (COORD_NEAR_MIN if COORD_AT else COORD_ALONE_MIN):
+            break
     if best is not None and best[2] >= COORD_ALONE_MIN:
         COORD_MISSES = 0
         if COORD_AT is None:
             COORD_AT = _coord_box(hit)
-    elif COORD_AT is not None:
+    elif COORD_AT is not None and (best is None or best[2] < COORD_NEAR_MIN):
+        # Only a reading that found nothing: weak ones while moving (0.64-0.78
+        # near the last place) reset the place ten at a time, and every search
+        # of the whole picture took 0.7 s (6 frames a second, 14.11).
         COORD_MISSES += 1
         if COORD_MISSES >= 10:  # moved
             COORD_AT, COORD_MISSES = None, 0
@@ -1285,16 +1327,41 @@ def _read_coords_in(rgb: np.ndarray, box: tuple[float, float, float, float], nea
         return (ii[bh:, bw:] - ii[:-bh, bw:] - ii[bh:, :-bw] + ii[:-bh, :-bw]) / (bw * bh)
 
     white = share(neutral & (mn >= 110))
-    score = np.where((share(neutral) >= 0.97) & (white >= 0.08) & (share(mx < 50) >= 0.4), white, -1.0)
+    # The box is see-through: over snow its grey is 60-90, not under 50, and
+    # it was never looked at while the character stood on bright ground (vm2, 14.11).
+    flat = share(neutral) >= 0.97
+    ok = flat & (white >= 0.08) & (share(mx < 50) >= 0.4)
+    dark = share(mx < 100)
+    ok_light = flat & (white >= 0.08) & (dark >= 0.4)
+    # The whitest first, and also the darkest with a line of white in it: on
+    # the snow map the minimap's own white patches outranked the text and it
+    # was never looked at (vm2, 14.11).
+    # Over the whole picture many more patches look like it (chat lines, the
+    # quest list): 6 looked at missed a minimap dragged elsewhere.
+    # 15 in a small box: on snow its edges, half white ground, outrank the text in it (vm2, 14.11)
+    n = 15 if (box[2] - box[0]) * (box[3] - box[1]) < 0.5 else 40
+    picks: list[tuple[int, int]] = []
+    dark50 = share(mx < 50)
+    for score in (np.where(ok_light, white, -1.0), np.where(ok & (white <= 0.5), dark50 + white, -1.0), np.where(ok_light & (white <= 0.5), dark + white, -1.0)):
+        for _ in range(n):
+            by, bx = np.unravel_index(int(score.argmax()), score.shape)
+            if score[by, bx] < 0:
+                break
+            # One line's height round it only: at two, a patch on the minimap's
+            # edge above blanked out the numbers right under it (snow map).
+            score[max(by - bh, 0) : by + bh, max(bx - bw, 0) : bx + bw] = -1.0
+            if all(abs(by - py) > bh or abs(bx - px_) > bw // 2 for py, px_ in picks):
+                picks.append((int(by), int(bx)))
     best_read, hit = None, None
-    for _ in range(6):
-        by, bx = np.unravel_index(int(score.argmax()), score.shape)
-        if score[by, bx] < 0:
-            break
-        score[max(by - 2 * bh, 0) : by + 2 * bh, max(bx - bw, 0) : bx + bw] = -1.0
-        line = _coord_line(sub, mx, mn, neutral, int(by), int(bx), bh, bw, gh)
+    lines_seen = set()
+    for by, bx in picks:
+        line = _coord_line(sub, mx, mn, neutral, by, bx, bh, bw, gh)
         if line is None:
             continue
+        key = (line[0].shape, line[1], line[2], line[3], int(line[0].sum()))
+        if key in lines_seen:
+            continue  # the same line, found from another patch of it
+        lines_seen.add(key)
         for font in COORD_FONTS:
             sc = _digit_scores(*line, gh, font)
             if sc is None:
@@ -1308,7 +1375,10 @@ def _read_coords_in(rgb: np.ndarray, box: tuple[float, float, float, float], nea
                 last = 7 if _last_place_empty(*line, gh, font) else 8
                 # The map ends at 4500 and a number of four starts with no 0: a 3
                 # that looks like a 9 is a 3 (9178, 1280).
-                sc[0, :3] = sc[0, 5:] = -1.0  # every x seen so far, in every place, is 3xxx (a 2 here made a spot of 2137, 1348)
+                # No 0 and nothing over 4 (the map ends at 4500); 1 and 2 are
+                # real: the snow map's x is 1249 (vm2, 14.11), where only 3 and 4
+                # were let in and nothing was ever read.
+                sc[0, 0] = sc[0, 5:] = -1.0
                 if last == 8:
                     sc[4, 0] = sc[4, 5:] = -1.0
                 d = sc.argmax(axis=1)
@@ -1320,49 +1390,79 @@ def _read_coords_in(rgb: np.ndarray, box: tuple[float, float, float, float], nea
     return None if best_read is None else (best_read, hit)
 
 
-def hp_fraction(rgb: np.ndarray) -> float | None:
-    """How full the character's red HP bar is, or None when it cannot be told.
-    It sits right over the blue MP bar at the bottom of the screen; both
-    fill from the left."""
-    h, w, _ = rgb.shape
-    y0 = int(h * 0.75)
-    a = rgb[y0:].astype(np.int16)
-    r, g, b = a[..., 0], a[..., 1], a[..., 2]
-    blue = (b > 120) & (b > r + 60) & (b > g + 20)
-    # The bar is one long solid stretch of blue: per row, the longest unbroken
-    # run. Chat links to its left and a skill's arc to its right run as long
-    # at times (read as the bar they gave an empty HP bar), so only the middle
-    # of the screen counts. Longer than the bar is a skill's blue arc over the ground.
-    blue[:, : int(0.35 * w)] = False
-    blue[:, int(0.6 * w) :] = False
-    best = []
+HP_AT = None  # (row, first col, last col) of the MP bar where it was last found: the HUD can be dragged anywhere
+
+
+def _bar_rows(blue: np.ndarray, w: int) -> list[list[tuple[int, int, int]]]:
+    """Blocks of rows each with one long run of blue as wide as the MP bar."""
+    rows = []
     for y in np.nonzero(blue.sum(axis=1) > 0.05 * w)[0]:
         d = np.diff(np.concatenate(([0], blue[y].astype(np.int8), [0])))
         starts, ends = np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]
         k = int(np.argmax(ends - starts))
         if 0.05 * w < ends[k] - starts[k] < 0.15 * w:
-            best.append((int(y), int(starts[k]), int(ends[k])))
-    # The bar is the thickest block of such rows; a piece of a skill's arc
-    # above it is thin.
+            rows.append((int(y), int(starts[k]), int(ends[k])))
     # The numbers on the bar cut its middle rows short: a bar in two pieces
     # read as a thin one, the HP looked for below its own bar and found empty
     # (a living character taken for dead, 22:09).
     groups: list[list] = []
-    for t in best:
-        if groups and t[0] - groups[-1][-1][0] <= HP_BAR_GAP:
+    for t in rows:
+        if groups and t[0] - groups[-1][-1][0] <= HP_BAR_GAP and abs(t[1] - groups[-1][-1][1]) < 0.03 * w:
             groups[-1].append(t)
         else:
             groups.append([t])
-    best = max(groups, key=len) if groups else []
-    if len(best) < 4:
-        return None  # no MP bar (or no MP): nothing to go by
-    top = best[0][0]
-    # Rows of the bar itself (its numbers break it into bits on some rows).
-    tall = max(t[0] for t in best if t[0] < top + 30) - top + 1
-    _, x0, x1 = max(best[: len([t for t in best if t[0] < top + 30])], key=lambda t: t[2] - t[1])
+    return [g for g in groups if len(g) >= 4]
+
+
+def _hp_over(r: np.ndarray, g: np.ndarray, b: np.ndarray, bar: list) -> tuple[float, int, int, int]:
+    """How much of the red HP bar right over this MP bar is lit, and the bar."""
+    top = bar[0][0]
+    near = [t for t in bar if t[0] < top + 30]
+    tall = max(t[0] for t in near) - top + 1
+    _, x0, x1 = max(near, key=lambda t: t[2] - t[1])
     band = slice(max(top - round(2.3 * tall), 0), max(top - round(0.5 * tall), 1))
     red = (r[band, x0:x1] > 110) & (r[band, x0:x1] > g[band, x0:x1] + 60) & (r[band, x0:x1] > b[band, x0:x1] + 60)
-    return float(red.any(axis=0).mean())
+    return float(red.any(axis=0).mean()) if red.size else 0.0, top, x0, x1
+
+
+def _hp_bars(rgb: np.ndarray, w: int, y0: int) -> list[tuple[float, int, int, int]]:
+    """Every MP bar in this strip of the picture, with the HP lit over it;
+    rows counted from the top of the picture."""
+    a = rgb.astype(np.int16)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    blue = (b > 120) & (b > r + 60) & (b > g + 20)
+    return [(f, top + y0, x0, x1) for f, top, x0, x1 in (_hp_over(r, g, b, bar) for bar in _bar_rows(blue, w))]
+
+
+def hp_fraction(rgb: np.ndarray) -> float | None:
+    """How full the character's red HP bar is, or None when it cannot be told.
+    It sits right over the blue MP bar; both fill from the left. The HUD can
+    be dragged anywhere (at a fixed bottom quarter a bar moved up a little
+    read as empty and every start of the macro ended in a death, 14.11): it
+    is looked for all over the picture, where it was last first."""
+    global HP_AT
+    h, w, _ = rgb.shape
+    if HP_AT is not None:
+        # The one where it was, looked for in a strip round it (the whole
+        # picture takes 15 ms): chat links and a skill's blue arc elsewhere
+        # are long blue runs too.
+        y0 = max(HP_AT[0] - 80, 0)
+        same = [x for x in _hp_bars(rgb[y0 : HP_AT[0] + 60], w, y0) if abs(x[1] - HP_AT[0]) < 40 and abs(x[2] - HP_AT[1]) < 40]
+        if same:
+            HP_AT = same[0][1:]
+            return same[0][0]
+    read = _hp_bars(rgb, w, 0)
+    if not read:
+        return None  # no MP bar (or no MP): nothing to go by
+    # Else the one with red over it: only the HP bar has that. Empty HP
+    # leaves none: then the one most like the HUD's old place.
+    lit = [x for x in read if x[0] > 0]
+    if lit:
+        best = max(lit, key=lambda x: x[3] - x[2])
+        HP_AT = best[1:]
+        return best[0]
+    best = min(read, key=lambda x: abs(x[1] - 0.76 * h) + abs((x[2] + x[3]) / 2 - 0.47 * w))
+    return 0.0 if HP_AT is None or abs(best[1] - HP_AT[0]) < 40 else None
 
 
 def mp_px(rgb: np.ndarray) -> int | None:
@@ -1475,6 +1575,10 @@ def hp_bars(rgb: np.ndarray) -> list[list]:
         else:
             found.append([x, y, 1])
     found = [b for b in found if b[2] >= 30 * s]
+    # A blue MP bar right under it: the party or target frame of the UI
+    # (dragged anywhere), not a mob; it was hunted 880 px off (vm2, 14.11).
+    blue = (z[..., 2] >= 150) & (z[..., 2] >= z[..., 0] + 60) & (z[..., 2] >= z[..., 1] + 30)
+    found = [b for b in found if not blue[b[1] + max(2, round(2 * s)) : b[1] + round(10 * s), max(b[0] - round(10 * s), 0) : b[0] + round(40 * s)].any()]
     if len(found) > MAX_BARS:
         return []  # a skill's red flash, not that many mobs
     return [[round(b[0] + 8 * s - gw / 2), round(b[1] - gh / 2), False] for b in found]
@@ -1594,8 +1698,6 @@ class Follower:
         self.polled = None  # the instance's state, once the background check has it
         self.range = KEEPER_RANGE
         self.keeper_big = False
-        self.brake_mark = None
-        self.brake_off = 0.0
         self.side_logged = 0.0
         self.back_due = False  # a chase ended: it still has to go back to the spot
         self.keeper_touch = 0.0  # when he last stood right by the character
@@ -1691,7 +1793,11 @@ class Follower:
         if mtime == self.mobs_mtime:
             return
         self.mobs_mtime = mtime
-        self.mobs = load_mobs()
+        mobs = load_mobs()
+        # Taught here: only those. Another instance's mobs (another map) are
+        # each a search of the picture more, half a second a frame (vm2, 14.11).
+        own = [m for m in mobs if m.get("instance") == self.instance]
+        self.mobs = own or mobs
         log("mobs", ids=[m["id"] for m in self.mobs])
 
     def save(self) -> None:
@@ -1710,7 +1816,7 @@ class Follower:
         self.resumed = True
         state = instance_state(self.instance)
         if state.get("macroState") == "off" and state.get("macro") and state.get("display"):
-            subprocess.Popen(["setsid", "-f", "omarchy-macro", "play", state["macro"], "--display", state["display"]],
+            subprocess.Popen(["setsid", "-f", "omarchy-macro", "play", state["macro"], "--display", state["display"], "--label", self.instance],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=CHILD_ENV)
         self.macro_checked = time.time() + 3  # give it time to show as running
 
@@ -1726,7 +1832,8 @@ class Follower:
         r = None
         if self.pos is not None:
             r = read_coords(rgb, near=self.pos, reach=min(60, round(12 + 8 * (now - self.pos_time))))
-            plain = read_coords(rgb) if r is not None and COORD_NEAR_MIN <= r[2] < COORD_NEAR_SURE else None
+            # Every one checked: near a wrong place 1302 read as 1802 at 0.86 (3 for 8), and it kept to it.
+            plain = read_coords(rgb) if r is not None and r[2] >= COORD_NEAR_MIN else None
             if plain is not None and plain[2] >= COORD_ALONE_MIN and plain[2] > r[2] and plain[:2] != r[:2]:
                 # Bent to the last place: 1261 on the screen read 1361 at 0.76 for
                 # minutes, 0.86 plainly, while it ran off and thought itself home (08:57).
@@ -1753,6 +1860,11 @@ class Follower:
             log("pos", pos=self.pos and list(self.pos), reads=self.reads[0], trusted=self.reads[1], last=r and [r[0], r[1], round(r[2], 2)], hp=self.hp_last and round(self.hp_last, 2), fps=round(self.frames / max(now - self.frames_from, 0.1), 1), ms=[round(1000 * p / max(self.frames, 1)) for p in self.parts], worst=round(self.worst, 2))
             self.frames, self.frames_from, self.parts, self.worst = 0, now, [0.0, 0.0, 0.0, 0.0], 0.0
             self.reads = [0, 0, now]
+
+    def spot_read_ok(self, rgb: np.ndarray) -> bool:
+        """The place is to be saved as the spot: a plain reading has to agree."""
+        r = read_coords(rgb)
+        return r is not None and r[2] >= COORD_SPOT_MIN and math.hypot(r[0] - self.pos[0], r[1] - self.pos[1]) <= 2
 
     def borne_out(self, xy: tuple[int, int], now: float) -> bool:
         """A reading farther than a run could take it since the last one counts
@@ -2119,7 +2231,11 @@ class Follower:
             return True
         if left == 0:
             self.sweep = None
-            self.sweep_ended = now
+            if self.sweep_fast:
+                # Only a look under fire holds off the next one: a calm look
+                # round at 20:47:02 kept it from looking for him at his first
+                # shots (20:47:08) for 2 s, of the 5 it took him.
+                self.sweep_ended = now
             self.next_sweep = now + SWEEP_EVERY
             self.face_spot()
             return False
@@ -2202,7 +2318,9 @@ class Follower:
             # The macro presses the button anew at the start of every pass, some
             # 10 s apart: with W held the character then stands on the spot and
             # dies (22:17, 11:53, 12:01). So not only at the start of a run.
-            if keeper and self.inp.button_held():
+            # Any target: the macro's held button roots the character, and W
+            # alone then moves nothing (a mob it stood before, 14.11).
+            if self.inp.button_held():
                 self.inp.button(False)
                 self.button_freed = True
                 log("button-up", dist=round(d))
@@ -2233,43 +2351,32 @@ class Follower:
                 time.sleep(0.25)
                 self.inp.key(KEY_W, False)
             return
-        if keeper and d < KEEPER_STEP and (self.keeper_big or now - self.numbers_at < NUMBERS_HOLD):
-            # Tall on the screen, or blows landing: short steps, each looked at,
-            # or the character runs past him (22:27). Else it runs on, however near he looks:
-            # how near goes with the camera, and short steps do not move a
-            # character the macro roots (19 s, 4 m off him, at 22:17).
-            if self.walking is not None and now - self.walking >= 0.3:
+        if keeper and d < KEEPER_STEP:
+            # Full speed up to here: in the short runs and long looks it had from
+            # 430 px on it stood 200-330 px off for 5 s while he shot it dead
+            # (14:57, 15:17). Full speed all the way, the picture half a second
+            # behind, it went past him and had him at its back (vm1 15:33). So
+            # here: stop, look, a short step at him, look again.
+            if self.walking is not None:
                 self.stop()
-                self.step_until = now + 0.8  # the macro's button is back: time for a swing
+                self.step_until = now + KEEPER_LOOK
                 return
-            if now < self.step_until or abs(angle) > KEEPER_AIM:
-                self.stop()  # a step not at him only takes the macro's button off him
-                return
-        elif keeper and d < KEEPER_BRAKE and now >= self.brake_off:
-            # At full speed, with the picture behind, it goes through him in half
-            # a second (01:33: dead on target for 7 s and out the other side,
-            # twice): runs short enough to look at where he is between them.
-            # Short runs do not move a character the macro or the crowd holds
-            # (11:53: 8 s at 330 px, shot dead): no nearer, then it runs on.
-            if self.brake_mark is None or now - self.brake_mark[1] > 2 * BRAKE_CHECK:
-                self.brake_mark = (d, now)
-            elif now - self.brake_mark[1] >= BRAKE_CHECK:
-                if self.brake_mark[0] - d < BRAKE_GAIN:
-                    self.brake_off = now + BRAKE_FREE
-                    log("brake-off", dist=round(d))
-                self.brake_mark = (d, now)
-            if self.walking is not None and now - self.walking >= BRAKE_RUN:
-                self.stop()
-                self.step_until = now + BRAKE_LOOK
-                return
-            if now < self.step_until:
-                self.stop()
-                return
+            if d < KEEPER_HOLD_D and now - self.numbers_at < KEEPER_HITTING:
+                return  # blows landing: it stands by him, the macro at work
+            if now >= self.step_until and abs(angle) <= KEEPER_STEP_AIM:
+                if self.inp.button_held():
+                    self.inp.button(False)  # the macro's held button roots it: a step would not move it
+                    self.button_freed = True
+                self.inp.key(KEY_W, True)
+                time.sleep(KEEPER_STEP_RUN)
+                self.inp.key(KEY_W, False)
+                self.step_until = time.time() + KEEPER_LOOK
+            return
         if d > near and ahead and (keeper or not self.out_of_range()):  # he is hunted wherever he stands
             if self.walking is None:
                 # The macro's held button roots a fighting character: W alone
                 # would not move it out of the crowd to him.
-                if keeper and self.inp.button_held():
+                if self.inp.button_held():
                     self.inp.button(False)
                     self.button_freed = True
                 self.inp.key(KEY_W, True)
@@ -2451,7 +2558,7 @@ class Follower:
                 self.turn(-SWEEP_STEP, SWEEP_TURN, now)
                 self.keeper_seen = now
                 return True
-            if self.keeper_d < KEEPER_STEP and now - self.keeper_seen < KEEPER_GONE and now - self.hp_fell < KEEPER_SHOOTS:
+            if self.keeper_d < KEEPER_HOLD_D and now - self.keeper_seen < KEEPER_GONE and now - self.hp_fell < KEEPER_SHOOTS:
                 # Near, and his blows go on: it is the name that is lost, in the
                 # crowd and the numbers, not he. Stay faced to him with the macro
                 # at work; a look round would turn its back on him. The skill
@@ -2533,7 +2640,7 @@ class Follower:
             # Back after him with mobs about too: they come to the spot and no
             # other place, and new ones keep it from ever being clear (01:01).
             self.back_due = False
-            if self.off_spot() > HOME_OK and self.returning is None:
+            if self.off_spot() > HOME_CLOSE and self.returning is None:
                 self.begin_home(self.anchor, "after-keeper", now)
                 return
         if (by_me or under_blows) and not hitting and self.seek(mimics, now):
@@ -2541,7 +2648,7 @@ class Follower:
         if not mimics:
             self.want_since = None
             self.lost_since = self.lost_since or now
-            if self.off_spot() > HOME_OK and now - self.lost_since > 0.5 and not hitting and not under_blows and not shot_lately:
+            if self.off_spot() > HOME_CLOSE and now - self.lost_since > 0.5 and not hitting and not under_blows and not shot_lately:
                 self.begin_home(self.anchor, "off-spot", now)  # the mobs answer to the spot, not to a place near it
                 return
             if now - self.lost_since > 1.5 and self.quiet_until < self.lost_since:
@@ -2668,7 +2775,7 @@ class Follower:
         if not self.swept:
             self.swept = True
             self.start_sweep("leftovers", now)
-        elif self.off_spot() > HOME_OK and self.anchor is not None:
+        elif self.off_spot() > HOME_CLOSE and self.anchor is not None:
             self.begin_home(self.anchor, "clear", now)
         elif now >= self.next_sweep:
             self.next_sweep = now + self.idle_wait
@@ -2756,7 +2863,7 @@ class Follower:
                 self.macro_on = False
                 self.macro_checked = now
             return
-        if self.anchor is None and self.pos is not None and self.macro_on:
+        if self.anchor is None and self.pos is not None and self.macro_on and (self.keep_spot or self.chased_unplaced or self.spot_read_ok(rgb)):
             kept = self.keep_spot and math.hypot(self.pos[0] - self.saved_spot[0], self.pos[1] - self.saved_spot[1]) <= 40
             self.anchor = self.saved_spot if kept else self.start_read if self.chased_unplaced and self.start_read else self.pos
             self.start_read, self.chased_unplaced = None, False
