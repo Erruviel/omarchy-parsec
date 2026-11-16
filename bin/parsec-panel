@@ -471,12 +471,12 @@ macro_start() {
     # Parsec and not the root window (see parsec-xfit, anchor_pointer).
     # In place: a pointer moved here would turn the game's camera.
     python3 "$(dirname "${BASH_SOURCE[0]}")/parsec-xfit" --anchor "$disp" 2>/dev/null || true
-    setsid -f omarchy-macro play "$macro" --display "$disp" >/dev/null 2>&1 </dev/null
+    setsid -f omarchy-macro play "$macro" --display "$disp" --label "$n" >/dev/null 2>&1 </dev/null
     return
   fi
   addr=$(window_address "$n")
   [[ $addr =~ ^0x[0-9a-f]+$ ]] || { echo "$n has no window" >&2; exit 1; }
-  setsid -f omarchy-macro play "$macro" --window "address:$addr" >/dev/null 2>&1 </dev/null
+  setsid -f omarchy-macro play "$macro" --window "address:$addr" --label "$n" >/dev/null 2>&1 </dev/null
 }
 
 macro_stop() {
@@ -485,12 +485,12 @@ macro_stop() {
   valid_name "$n" || exit 1
   disp=$(live_display_of "$n")
   if [[ -n $disp ]]; then
-    omarchy-macro stop --display "$disp" >/dev/null 2>&1
+    omarchy-macro stop --display "$disp" --label "$n" >/dev/null 2>&1
     return
   fi
   addr=$(window_address "$n")
   [[ $addr =~ ^0x[0-9a-f]+$ ]] || exit 1
-  omarchy-macro stop --window "address:$addr" >/dev/null 2>&1
+  omarchy-macro stop --window "address:$addr" --label "$n" >/dev/null 2>&1
 }
 
 macro_toggle() {
@@ -576,12 +576,22 @@ guard_toggle() {
 # mob-teach <name>: parsec-guard learns the mob the instance's character is
 # looking at (stand in reach of it) into $MOBS; mob-remove <id> forgets one.
 mob_teach() {
-  local n=$1 disp
+  local n disp
+  n=$(resolve_name "$1") || exit 1
   valid_name "$n" || exit 1
   disp=$(live_display_of "$n")
   [[ -n $disp ]] || fail "$n is not running in its own X server"
   guard_runner
-  "${GUARD[@]}" --teach "$n" "$disp"
+  local out rc
+  out=$("${GUARD[@]}" --teach "$n" "$disp"); rc=$?
+  printf '%s\n' "$out"
+  # From a hotkey there is no terminal: say what came of it.
+  if [[ ! -t 1 ]]; then
+    local msg
+    msg=$(jq -r 'if .event == "taught" then "nauczony \(.id), szerokość nazwy \(.width)" else "nauka nie wyszła: \(.reason)" end' <<<"$out" 2>/dev/null | tail -n 1)
+    notify-send -a Parsec "Parsec" "$n: ${msg:-nauka nie wyszła}" 2>/dev/null || true
+  fi
+  return $rc
 }
 
 mob_remove() {
