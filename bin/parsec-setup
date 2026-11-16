@@ -12,6 +12,10 @@
 #
 # copies this machine's settings into that private repo (created on first use)
 # and pushes them, for the next machine to take.
+#
+#   parsec-setup keys
+#
+# only adds the hotkeys and the Hyprland window rule (install does that too).
 set -euo pipefail
 
 OWNER=${PARSEC_SETUP_OWNER:-Erruviel}
@@ -45,6 +49,44 @@ enable_widget() { # plugin id
     "$CONFIG/omarchy/shell.json" >/dev/null 2>&1 && return
   omarchy plugin enable "$1" --section right ||
     echo "   warning: could not enable it, run: omarchy plugin enable $1"
+}
+
+# The hotkeys, in ~/.config/hypr/bindings.lua: each only if that key is not
+# bound to parsec-multi there yet. Modifier-free, and kept working while
+# Parsec has the keyboard captured.
+KEYS=(
+  "Pause|Toggle the macro of this Parsec instance|parsec-multi macro-toggle active"
+  "XF86Launch3|Toggle Gamekeeper mode of this Parsec instance|parsec-multi guard-toggle active spot"
+  "F9|Teach the mob in front of this Parsec instance|parsec-multi mob-teach active"
+  "F10|Toggle level mode of this Parsec instance|parsec-multi guard-toggle active level"
+  "Scroll_Lock|Next Parsec window|parsec-multi focus-next"
+)
+
+keys() {
+  local hypr=$CONFIG/hypr bind=$CONFIG/hypr/bindings.lua main=$CONFIG/hypr/hyprland.lua added=0 k key desc cmd
+  [[ -f $bind && -f $main ]] || { echo "   no $bind or $main: is this Omarchy?" >&2; return 1; }
+  for k in "${KEYS[@]}"; do
+    IFS='|' read -r key desc cmd <<<"$k"
+    if grep -q "^o\.bind(\"$key\".*parsec-multi" "$bind"; then
+      continue
+    fi
+    ((added == 0)) && cp --backup=numbered "$bind" "$bind.bak" && printf '\n-- omarchy-parsec hotkeys (parsec-setup): Pause = Fn+B, XF86Launch3 = Fn+G\n-- and Scroll_Lock = Fn+S on Dell keyboards.\n' >>"$bind"
+    printf 'o.bind("%s", "%s", "%s", { dont_inhibit = true, allow_input_capture = true })\n' "$key" "$desc" "$cmd" >>"$bind"
+    added=$((added + 1))
+    echo "   $key: $cmd"
+  done
+  # A rootful Xwayland only presents while it has focus otherwise: Parsec in
+  # an instance of its own would stall at ~1 fps, and its macro with it.
+  if ! grep -q 'Xwayland on :' "$main"; then
+    cp --backup=numbered "$main" "$main.bak"
+    printf '\n-- Parsec instances in their own Xwayland (omarchy-parsec): keep drawing unfocused.\no.window({ class = "org.freedesktop.Xwayland", title = "^Xwayland on :[0-9]+.*$" }, { render_unfocused = true })\n' >>"$main"
+    echo "   window rule for Xwayland on :N"
+  fi
+  ((added)) || echo "   hotkeys already there"
+  hyprctl reload >/dev/null 2>&1 || true
+  local errors
+  errors=$(hyprctl configerrors 2>/dev/null || true)
+  [[ -z ${errors//[[:space:]]/} ]] || echo "   Hyprland reports: $errors"
 }
 
 save() {
@@ -117,6 +159,9 @@ install_all() {
     echo "   no settings repo yet: run 'parsec-setup save' on the machine that has them"
   fi
 
+  say "hotkeys and window rule"
+  keys || true
+
   omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
   enable_widget erruviel.parsec
 
@@ -131,5 +176,6 @@ DONE
 case ${1:-install} in
   install) install_all ;;
   save) save ;;
-  *) echo "usage: parsec-setup [install|save]" >&2; exit 2 ;;
+  keys) keys ;;
+  *) echo "usage: parsec-setup [install|save|keys]" >&2; exit 2 ;;
 esac
