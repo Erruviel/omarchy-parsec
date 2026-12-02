@@ -38,7 +38,12 @@ clone_or_pull() { # owner/repo dir
   if [[ -d $2/.git ]]; then
     git -C "$2" pull --ff-only --quiet
   else
-    [[ -e $2 ]] && mv "$2" "$2.bak-$(date +%s)"
+    # Kept out of the way: next to the plugin, with the same id in its
+    # manifest, the bar loaded the old copy instead of the new one.
+    if [[ -e $2 ]]; then
+      mkdir -p "$WORK"
+      mv "$2" "$WORK/$(basename "$2").bak-$(date +%s)"
+    fi
     mkdir -p "$(dirname "$2")"
     git clone --quiet "https://github.com/$1.git" "$2"
   fi
