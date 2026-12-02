@@ -59,5 +59,10 @@
   "mobs.empty": "Brak nauczonych mobów. Stań przy mobie na zasięg broni, wyceluj w niego i kliknij Naucz przy instancji.",
   "mobs.remove": "Zapomnij",
   "action.soundOn": "Dźwięk przy śmierci: włączony",
-  "action.soundOff": "Dźwięk przy śmierci: wyłączony"
+  "action.soundOff": "Dźwięk przy śmierci: wyłączony",
+  "update.tip": "Aktualizacja: pobierz najnowszy plugin, omarchy-macro i skróty",
+  "update.waiting": "Nowe wersje na GitHubie: %1. Kliknij, żeby zaktualizować",
+  "update.running": "Aktualizuję...",
+  "update.confirm": "Zaktualizować plugin i omarchy-macro z GitHuba? Strażnicy wrócą na nowy kod między walkami, a pasek się przeładuje. Makra i ustawienia zostają bez zmian.",
+  "update.confirmYes": "Aktualizuj"
 }

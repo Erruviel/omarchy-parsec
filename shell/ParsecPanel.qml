@@ -37,6 +37,13 @@ Panel {
   property string editing: ""
   readonly property var macros: info.macros || []
   readonly property var mobs: info.mobs || []
+
+  // The newest version: "behind" counts the commits this plugin is short of
+  // GitHub, -1 when that cannot be told (a plugin copied in, not cloned).
+  readonly property var updateState: info.update || ({})
+  readonly property int updateBehind: updateState.behind === undefined ? -1 : updateState.behind
+  readonly property bool updating: updateState.running === true
+  property bool confirmingUpdate: false
   function entryFor(name) {
     for (var i = 0; i < instances.length; i++) if (instances[i].name === name) return instances[i]
     return ({})
@@ -117,6 +124,14 @@ Panel {
   }
 
   // parsec-guard learns the mob the instance's character is looking at.
+  // Takes the newest plugin, omarchy-macro and hotkeys, puts the guards back
+  // on the new code between fights and reloads the bar. It runs detached (it
+  // replaces the script it was started from), so there is no row to dim.
+  function runUpdate() {
+    confirmingUpdate = false
+    runAction(["update"], "")
+  }
+
   function teachMob(inst) {
     if (busyName !== "") return
     runAction(["mob-teach", inst.name], inst.name)
@@ -243,7 +258,10 @@ Panel {
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
-      onCloseRequested: root.close()
+      onCloseRequested: {
+        if (root.confirmingUpdate) root.confirmingUpdate = false
+        else root.close()
+      }
       onTabRequested: function(direction) { root.switchPanel(direction) }
 
       Flickable {
@@ -295,6 +313,20 @@ Panel {
                   foreground: root.barForeground
                   fontFamily: root.fontFamily
                   onClicked: root.editList()
+                }
+                Button {
+                  iconText: "󰚰"
+                  text: root.updateBehind > 0 ? String(root.updateBehind) : ""
+                  tooltipText: root.updating ? strings.t("update.running")
+                    : root.updateBehind > 0 ? strings.t("update.waiting").arg(root.updateBehind)
+                    : strings.t("update.tip")
+                  iconSpinning: root.updating
+                  active: root.updateBehind > 0
+                  fontSize: Style.font.caption
+                  bordered: true
+                  foreground: root.barForeground
+                  fontFamily: root.fontFamily
+                  onClicked: if (!root.updating) root.confirmingUpdate = true
                 }
               }
             }
@@ -371,6 +403,18 @@ Panel {
             font.pixelSize: Style.font.caption
           }
         }
+      }
+
+      ConfirmDialog {
+        anchors.fill: parent
+        z: 10
+        opened: root.confirmingUpdate
+        message: strings.t("update.confirm")
+        confirmText: strings.t("update.confirmYes")
+        foreground: root.barForeground
+        fontFamily: root.fontFamily
+        onCanceled: root.confirmingUpdate = false
+        onConfirmed: root.runUpdate()
       }
     }
   }

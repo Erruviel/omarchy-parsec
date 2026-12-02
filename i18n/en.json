@@ -59,5 +59,10 @@
   "mobs.empty": "No taught mobs yet. Stand by a mob within weapon reach, aim at it and click Teach on the instance.",
   "mobs.remove": "Forget",
   "action.soundOn": "Sound at death: on",
-  "action.soundOff": "Sound at death: off"
+  "action.soundOff": "Sound at death: off",
+  "update.tip": "Update: take the newest plugin, omarchy-macro and hotkeys",
+  "update.waiting": "%1 new version(s) on GitHub: click to update",
+  "update.running": "Updating...",
+  "update.confirm": "Update the plugin and omarchy-macro from GitHub? The guards go back on the new code between fights, and the bar reloads. Macros and settings are left alone.",
+  "update.confirmYes": "Update"
 }

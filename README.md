@@ -52,6 +52,21 @@ repo, which `parsec-setup save` fills from the machine that has them:
 bash <(curl -fsSL https://raw.githubusercontent.com/Erruviel/omarchy-parsec/main/bin/parsec-setup)
 ```
 
+### Updating
+
+The panel's third header button takes the newest version: the plugin and
+omarchy-macro, any hotkey added since, the guards back on the new code
+(between fights, never mid-chase) and a reload of the bar. Macros, instances
+and taught mobs are left alone. It says what it did in a notification, and
+writes `~/.cache/parsec-multi/update/log`.
+
+The button counts the versions waiting when the plugin was installed as a
+clone, which is what `parsec-setup` does; a plugin copied in by hand shows no
+count until the first update turns it into one. The check runs at most once an
+hour, in the background.
+
+`parsec-setup update` (or `parsec-panel update`) does the same from a terminal.
+
 ## Instances
 
 The list lives in `~/.config/parsec-multi/instances.json` and the panel's
@@ -320,6 +335,7 @@ The options keep the keys working while Parsec has the keyboard captured
 | `parsec-multi remove <name>` | Drop it from the list (must be stopped; `main` stays) |
 | `parsec-multi display <name> :N\|none` | Switch between own X server and plain window |
 | `parsec-multi edit` | Open the JSON in your editor |
+| `parsec-setup update` | Take the newest plugin, omarchy-macro and hotkeys (the panel's update button) |
 
 ## Troubleshooting
 

@@ -16,7 +16,13 @@
 #   parsec-setup keys
 #
 # only adds the hotkeys and the Hyprland window rule (install does that too).
-set -euo pipefail
+#
+#   parsec-setup update
+#
+# takes the newest plugin and omarchy-macro, adds any new hotkeys and puts the
+# guards and the bar back on the new code, leaving the settings alone. The
+# panel's update button runs this, so it says what it did in a notification.
+set -Eeuo pipefail
 
 OWNER=${PARSEC_SETUP_OWNER:-Erruviel}
 SETTINGS=$OWNER/omarchy-parsec-config
@@ -27,6 +33,12 @@ MACRO_SRC=$HOME/Projects/omarchy-macro
 WORK=$CACHE/parsec-setup
 
 say() { printf ':: %s\n' "$*"; }
+
+# Run from the panel's button there is no terminal to print to.
+tell() { # message [urgency]
+  say "$1"
+  [[ -t 1 ]] || notify-send -a Parsec -u "${2:-normal}" "Parsec" "$1" 2>/dev/null || true
+}
 
 need_gh() {
   command -v gh >/dev/null || omarchy pkg add github-cli
@@ -99,6 +111,81 @@ keys() {
   local errors
   errors=$(hyprctl configerrors 2>/dev/null || true)
   [[ -z ${errors//[[:space:]]/} ]] || echo "   Hyprland reports: $errors"
+}
+
+# A guard is restarted between fights only: cut off mid-chase it forgets the
+# Gamekeeper, and started over 40 units from the spot it would save a new one.
+guard_idle() { # name
+  local log=$CACHE/parsec-multi/guard-$1.log last now
+  [[ -r $log ]] || return 0
+  last=$(grep -E '"(chase-frame|keeper-hit|home-walk|home-turn)"' "$log" | tail -n 1 |
+    sed -nE 's/.*"time": "([0-9:]+)".*/\1/p')
+  [[ -n $last ]] || return 0
+  now=$(date +%s)
+  last=$(date -d "$last" +%s 2>/dev/null) || return 0
+  (( now - last >= 5 ))
+}
+
+restart_guards() {
+  local panel=$PLUGIN_DIR/bin/parsec-panel n mode i
+  [[ -x $panel ]] || return 0
+  while read -r n mode; do
+    [[ -n $n ]] || continue
+    for i in $(seq 25); do guard_idle "$n" && break; sleep 1; done
+    "$panel" guard-stop "$n" >/dev/null 2>&1 || true
+    sleep 1
+    "$panel" guard-start "$n" "${mode:-spot}" >/dev/null 2>&1 || true
+    echo "   guard $n ($mode) back on the new code"
+  done < <("$panel" status 2>/dev/null | jq -r '.instances[]? | select(.guard) | "\(.name) \(.guardMode // "spot")"')
+}
+
+update() {
+  local log=$CACHE/parsec-multi/update/log before="" after="" what=""
+  trap 'tell "update failed, see $log" critical' ERR
+  [[ -d $PLUGIN_DIR/.git ]] && before=$(git -C "$PLUGIN_DIR" rev-parse --short HEAD 2>/dev/null || true)
+
+  say "omarchy-parsec into $PLUGIN_DIR"
+  clone_or_pull "$OWNER/omarchy-parsec" "$PLUGIN_DIR"
+  mkdir -p "$HOME/.local/bin"
+  ln -sfn "$PLUGIN_DIR/bin/parsec-multi" "$HOME/.local/bin/parsec-multi"
+  ln -sfn "$PLUGIN_DIR/bin/parsec-setup" "$HOME/.local/bin/parsec-setup"
+  rm -rf "$PLUGIN_DIR/bin/__pycache__"
+  after=$(git -C "$PLUGIN_DIR" rev-parse --short HEAD 2>/dev/null || true)
+
+  say "omarchy-macro"
+  # Its repo is private: a machine whose gh is not logged in still gets the
+  # plugin, which is what the panel's button is mostly for.
+  if clone_or_pull "$OWNER/omarchy-macro" "$MACRO_SRC"; then
+    bash "$MACRO_SRC/install.sh" | grep -E '^(::|   )' || true
+  else
+    what=" (omarchy-macro skipped: no access to its repo, try gh auth login)"
+    echo "   skipped: could not reach $OWNER/omarchy-macro"
+  fi
+
+  say "hotkeys and window rule"
+  keys || true
+
+  say "guards and the bar"
+  restart_guards
+  update_mark
+  if [[ -n $before && $before == "$after" ]]; then
+    what="already up to date ($after)$what"
+  elif [[ -n $after ]]; then
+    what="updated to $after${before:+ (was $before)}$what"
+  else
+    what="updated$what"
+  fi
+  tell "$what; the bar is restarting"
+  # Last: it takes the panel this ran from down with it.
+  setsid -f omarchy restart shell >/dev/null 2>&1 </dev/null || true
+}
+
+# What the panel's "an update is waiting" badge reads.
+update_mark() {
+  local f=$CACHE/parsec-multi/update.json
+  mkdir -p "$(dirname "$f")"
+  jq -nc --arg at "$(date +%s)" --arg head "$(git -C "$PLUGIN_DIR" rev-parse --short HEAD 2>/dev/null || true)" \
+    '{behind: 0, at: ($at | tonumber), head: $head}' >"$f.tmp" && mv "$f.tmp" "$f"
 }
 
 save() {
@@ -189,5 +276,6 @@ case ${1:-install} in
   install) install_all ;;
   save) save ;;
   keys) keys ;;
-  *) echo "usage: parsec-setup [install|save|keys]" >&2; exit 2 ;;
+  update) update ;;
+  *) echo "usage: parsec-setup [install|save|keys|update]" >&2; exit 2 ;;
 esac

@@ -12,6 +12,11 @@
 #   parsec-panel guard-start <name> / guard-stop <name> / guard-toggle <name>
 #                                -> parsec-guard (Gamekeeper hunt) on an
 #                                   instance with its own X server
+#   parsec-panel update          -> take the newest plugin and omarchy-macro
+#                                   (runs bin/parsec-setup update detached, so
+#                                   it may replace this script under itself)
+#   parsec-panel update-check    -> ask GitHub whether a newer version is out;
+#                                   the answer is cached for the panel's badge
 #   parsec-panel edit            -> open the instance list in the editor
 #   parsec-panel add key=value...        -> append an instance (name=, label=,
 #                                           workspace=, peer_id=, macro=, nested=1|0)
@@ -39,6 +44,10 @@ MAIN=$HOME/.parsec
 INSTANCES=$HOME/.parsec-instances
 PARSEC=/usr/bin/parsecd
 LOGDIR=${XDG_CACHE_HOME:-$HOME/.cache}/parsec-multi
+SELF=$(readlink -f "${BASH_SOURCE[0]}")
+PLUGIN_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/erruviel.parsec
+UPDATE_CACHE=$LOGDIR/update.json
+UPDATE_EVERY=3600  # s between version checks: each one is a round trip to GitHub
 
 valid_name() { [[ $1 =~ ^[A-Za-z0-9_-]{1,32}$ ]]; }
 valid_peer() { [[ -z $1 || $1 =~ ^[A-Za-z0-9_-]{1,64}$ ]]; }
@@ -87,6 +96,54 @@ conn_state() {
     /Parsec: Started/              { c = 0; host = "" }
     /net +=/ { n = split($0, a, "|"); if (n >= 2) host = a[2]; sub(/^::ffff:/, "", host) }
     END { printf "%d %s\n", c, host }'
+}
+
+# ------------------------------------------------------------------ update ---
+# The panel's button, and the badge that says a new version is waiting.
+
+update_check() { # against GitHub; only a plugin installed as a clone can tell
+  local lock=$UPDATE_CACHE.lock behind=-1 head=""
+  mkdir -p "$LOGDIR"
+  mkdir "$lock" 2>/dev/null || return 0  # one at a time
+  trap "rmdir '$lock' 2>/dev/null" EXIT  # the path now: the local is gone by then
+  if [[ -d $PLUGIN_DIR/.git ]]; then
+    git -C "$PLUGIN_DIR" fetch --quiet origin main 2>/dev/null &&
+      behind=$(git -C "$PLUGIN_DIR" rev-list --count HEAD..FETCH_HEAD 2>/dev/null || echo -1)
+    head=$(git -C "$PLUGIN_DIR" rev-parse --short HEAD 2>/dev/null || true)
+  fi
+  jq -nc --arg at "$(date +%s)" --arg b "$behind" --arg head "$head" \
+    '{behind: ($b | tonumber), at: ($at | tonumber), head: $head}' >"$UPDATE_CACHE.tmp" &&
+    mv "$UPDATE_CACHE.tmp" "$UPDATE_CACHE"
+}
+
+update_state() { # for the status: the last check, plus whether one is running now
+  local now cached='{}' at=0 lock=$UPDATE_CACHE.lock running=false stamp
+  now=$(date +%s)
+  [[ -r $UPDATE_CACHE ]] && cached=$(jq -c . "$UPDATE_CACHE" 2>/dev/null || echo '{}')
+  at=$(jq -r '.at // 0' <<<"$cached")
+  pgrep -f "$LOGDIR/update/parsec-setup" >/dev/null 2>&1 && running=true
+  # A check killed outright leaves its lock behind, and no later one would run.
+  if [[ -d $lock ]]; then
+    stamp=$(stat -c %Y "$lock" 2>/dev/null || echo "$now")
+    (( stamp < now - 600 )) && rmdir "$lock" 2>/dev/null
+  fi
+  if [[ $running == false && ! -d $lock ]] && (( now - at > UPDATE_EVERY )); then
+    setsid -f "$SELF" update-check >/dev/null 2>&1 </dev/null || true
+  fi
+  jq -nc --argjson c "$cached" --arg r "$running" '$c + {running: ($r == "true")}'
+}
+
+start_update() {
+  local work=$LOGDIR/update setup=$PLUGIN_DIR/bin/parsec-setup
+  [[ -r $setup ]] || setup=$(dirname "$SELF")/parsec-setup
+  [[ -r $setup ]] || fail "parsec-setup is not next to this script"
+  mkdir -p "$work"
+  # It replaces the plugin directory this script lives in: run from a copy,
+  # or bash would read the rest of a file that is no longer there.
+  cp "$setup" "$work/parsec-setup"
+  : >"$work/log"
+  setsid -f bash "$work/parsec-setup" update >>"$work/log" 2>&1 </dev/null
+  echo "update started, log: $work/log"
 }
 
 status() {
@@ -181,9 +238,11 @@ status() {
           winWorkspace: ($w.ws // null) } ]' <<<"$out")
   done
 
+  local upd; upd=$(update_state) || upd='{}'
   jq -nc --argjson i "$out" --arg installed "$([[ -x $PARSEC ]] && echo 1 || echo 0)" \
     --arg bwrap "$(command -v bwrap >/dev/null && echo 1 || echo 0)" --argjson macros "$macro_names" --argjson mobs "$mobs" \
-    '{installed: ($installed == "1"), bwrap: ($bwrap == "1"), instances: $i, macros: $macros, mobs: $mobs}'
+    --argjson update "$upd" \
+    '{installed: ($installed == "1"), bwrap: ($bwrap == "1"), instances: $i, macros: $macros, mobs: $mobs, update: $update}'
 }
 
 # ------------------------------------------------------------- list editing ---
@@ -637,6 +696,8 @@ case ${1:-status} in
   guard-toggle) guard_toggle "$2" "${3:-spot}" ;;
   mob-teach)    mob_teach "$2" ;;
   mob-remove)   mob_remove "$2" ;;
+  update)       start_update ;;
+  update-check) update_check ;;
   edit)   edit ;;
   display) set_display "$2" "$3" ;;
   add)    shift; add_instance "$@" ;;
