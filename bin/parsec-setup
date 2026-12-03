@@ -3,7 +3,7 @@
 #
 #   bash <(curl -fsSL https://raw.githubusercontent.com/Erruviel/omarchy-parsec/main/bin/parsec-setup)
 #
-# installs the packages, this plugin, omarchy-macro, and the personal settings
+# installs the packages, this plugin and the personal settings
 # kept in a private GitHub repo (OWNER/omarchy-parsec-config): the macros, the
 # instance list, the taught mobs and the guard's turn calibration. Safe to run
 # again; files it replaces are kept as *.~N~ backups.
@@ -19,7 +19,7 @@
 #
 #   parsec-setup update
 #
-# takes the newest plugin and omarchy-macro, adds any new hotkeys and puts the
+# takes the newest plugin, adds any new hotkeys and puts the
 # guards and the bar back on the new code, leaving the settings alone. The
 # panel's update button runs this, so it says what it did in a notification.
 set -Eeuo pipefail
@@ -29,7 +29,6 @@ SETTINGS=$OWNER/omarchy-parsec-config
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
 CACHE=${XDG_CACHE_HOME:-$HOME/.cache}
 PLUGIN_DIR=$CONFIG/omarchy/plugins/erruviel.parsec
-MACRO_SRC=$HOME/Projects/omarchy-macro
 WORK=$CACHE/parsec-setup
 
 say() { printf ':: %s\n' "$*"; }
@@ -73,6 +72,7 @@ enable_widget() { # plugin id
 # Parsec has the keyboard captured.
 KEYS=(
   "F7|Toggle the macro of this Parsec instance|parsec-multi macro-toggle active"
+  "Insert|Stop the macros of all Parsec instances|parsec-multi macro-stop-all"
   "F8|Toggle Gamekeeper mode of this Parsec instance|parsec-multi guard-toggle active spot"
   "F9|Teach the mob in front of this Parsec instance|parsec-multi mob-teach active"
   "F10|Toggle level mode of this Parsec instance|parsec-multi guard-toggle active level"
@@ -88,6 +88,12 @@ keys() {
     cp --backup=numbered "$bind" "$bind.bak"
     sed -i -E '/^o\.bind\("(Pause|XF86Launch3)".*parsec-multi/d' "$bind"
     echo "   Pause and XF86Launch3 (Fn+B, Fn+G) removed: now F7 and F8"
+  fi
+  # Insert stopped every omarchy-macro run; the guards play the macros now.
+  if grep -q -E '^o\.bind\("Insert".*omarchy-macro stop' "$bind"; then
+    cp --backup=numbered "$bind" "$bind.bak"
+    sed -i -E '/^o\.bind\("Insert".*omarchy-macro stop/d' "$bind"
+    echo "   Insert: now parsec-multi macro-stop-all"
   fi
   for k in "${KEYS[@]}"; do
     IFS='|' read -r key desc cmd <<<"$k"
@@ -136,7 +142,7 @@ restart_guards() {
     sleep 1
     "$panel" guard-start "$n" "${mode:-spot}" >/dev/null 2>&1 || true
     echo "   guard $n ($mode) back on the new code"
-  done < <("$panel" status 2>/dev/null | jq -r '.instances[]? | select(.guard) | "\(.name) \(.guardMode // "spot")"')
+  done < <("$panel" status 2>/dev/null | jq -r '.instances[]? | select((.guardMode // "") != "") | "\(.name) \(.guardMode)"')
 }
 
 update() {
@@ -151,16 +157,6 @@ update() {
   ln -sfn "$PLUGIN_DIR/bin/parsec-setup" "$HOME/.local/bin/parsec-setup"
   rm -rf "$PLUGIN_DIR/bin/__pycache__"
   after=$(git -C "$PLUGIN_DIR" rev-parse --short HEAD 2>/dev/null || true)
-
-  say "omarchy-macro"
-  # Its repo is private: a machine whose gh is not logged in still gets the
-  # plugin, which is what the panel's button is mostly for.
-  if clone_or_pull "$OWNER/omarchy-macro" "$MACRO_SRC"; then
-    bash "$MACRO_SRC/install.sh" | grep -E '^(::|   )' || true
-  else
-    what=" (omarchy-macro skipped: no access to its repo, try gh auth login)"
-    echo "   skipped: could not reach $OWNER/omarchy-macro"
-  fi
 
   say "hotkeys and window rule"
   keys || true
@@ -197,7 +193,10 @@ save() {
   local s=$WORK/settings
   rm -rf "$s/macros" "$s/parsec-multi" "$s/guard"
   mkdir -p "$s/macros" "$s/parsec-multi/mobs" "$s/guard"
-  cp "$CONFIG"/omarchy/macros/*.json "$s/macros/" 2>/dev/null || true
+  # The plugin's macros; omarchy-macro's on a machine that has not run the
+  # new panel yet.
+  cp "$CONFIG"/parsec-multi/macros/*.json "$s/macros/" 2>/dev/null ||
+    cp "$CONFIG"/omarchy/macros/*.json "$s/macros/" 2>/dev/null || true
   for f in instances.json mobs.json; do
     [[ -f $CONFIG/parsec-multi/$f ]] && cp "$CONFIG/parsec-multi/$f" "$s/parsec-multi/"
   done
@@ -237,15 +236,11 @@ install_all() {
   ln -sfn "$PLUGIN_DIR/bin/parsec-multi" "$HOME/.local/bin/parsec-multi"
   ln -sfn "$PLUGIN_DIR/bin/parsec-setup" "$HOME/.local/bin/parsec-setup"
 
-  say "omarchy-macro"
-  clone_or_pull "$OWNER/omarchy-macro" "$MACRO_SRC"
-  bash "$MACRO_SRC/install.sh" | grep -E '^(::|   )' || true
-
   say "settings from $SETTINGS"
   if clone_or_pull "$SETTINGS" "$WORK/settings" 2>/dev/null; then
     local s=$WORK/settings
-    mkdir -p "$CONFIG/omarchy/macros" "$CONFIG/parsec-multi/mobs" "$CACHE/parsec-multi"
-    cp --backup=numbered "$s"/macros/*.json "$CONFIG/omarchy/macros/" 2>/dev/null || true
+    mkdir -p "$CONFIG/parsec-multi/macros" "$CONFIG/parsec-multi/mobs" "$CACHE/parsec-multi"
+    cp --backup=numbered "$s"/macros/*.json "$CONFIG/parsec-multi/macros/" 2>/dev/null || true
     cp --backup=numbered "$s"/parsec-multi/*.json "$CONFIG/parsec-multi/" 2>/dev/null || true
     cp "$s"/parsec-multi/mobs/*.png "$CONFIG/parsec-multi/mobs/" 2>/dev/null || true
     cp --backup=numbered "$s"/guard/*.json "$CACHE/parsec-multi/" 2>/dev/null || true

@@ -167,17 +167,20 @@ status() {
 
   # Macro players, one read for all instances: slot is the window address
   # without its 0x prefix.
-  local players='[]' macro_dir=$HOME/.config/omarchy/macros macro_names='[]'
+  # omarchy-macro still plays for an instance without its own X server, and
+  # a run of it may be left from before; the macros are the plugin's own.
+  local players='[]' macro_names='[]' macro_defs='[]'
   if command -v omarchy-macro >/dev/null; then
-    local mstatus; mstatus=$(omarchy-macro status 2>/dev/null)
-    players=$(jq -c '.playing.players // []' <<<"$mstatus" 2>/dev/null || echo '[]')
-    macro_names=$(jq -c '[.macros[]?.name] // []' <<<"$mstatus" 2>/dev/null || echo '[]')
+    players=$(omarchy-macro status 2>/dev/null | jq -c '.playing.players // []' 2>/dev/null || echo '[]')
   fi
+  macros_import
+  macro_defs=$(macro_list)
+  macro_names=$(jq -c 'map(.name)' <<<"$macro_defs")
 
   # Displays with a parsec-guard watching them.
   local guards
   # Displays with a parsec-guard watching them, with its mode (spot / level).
-  guards=$(pgrep -af 'parsec-guard.* :[0-9]+$' | awk '{ print $NF, ($0 ~ /--mode level/) ? "level" : "spot" }' | sort -u | jq -Rsc 'split("\n") | map(select(. != "") | split(" ")) | map({key: .[0], value: .[1]}) | from_entries')
+  guards=$(pgrep -af 'parsec-guard.* :[0-9]+$' | awk '{ print $NF, ($0 ~ /--mode level/) ? "level" : ($0 ~ /--mode macro/) ? "macro" : "spot" }' | sort -u | jq -Rsc 'split("\n") | map(select(. != "") | split(" ")) | map({key: .[0], value: .[1]}) | from_entries')
   local mobs='[]'
   [[ -r $MOBS ]] && mobs=$(jq -c 'if type == "array" then map(select(type == "object") | del(.template)) else [] end' "$MOBS" 2>/dev/null || echo '[]')
 
@@ -195,7 +198,9 @@ status() {
     disp=$(jq -r '.display // ""' <<<"$e"); valid_disp "$disp" || disp=""
     macro=$(jq -r '.macro // ""' <<<"$e")
     [[ $macro =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || macro=""
-    [[ -n $macro && -r $macro_dir/$macro.json ]] && macro_known=1
+    [[ -n $macro ]] && macro_path "$macro" >/dev/null && macro_known=1
+    local mctl=false
+    [[ -n $disp ]] && macro_on "$n" && mctl=true
     local seen=""
     [[ -n $disp ]] && seen=$(grep -o '"event": "seen", "time": "[0-9:]*"' "$LOGDIR/guard-$n.log" 2>/dev/null | tail -n 1 | grep -o '[0-9:]*"$' | tr -d '"')
     local stats live=null
@@ -208,7 +213,7 @@ status() {
     out=$(jq -c --argjson e "$e" --arg pid "$pid" --argjson conn "$conn" --arg host "$host" \
       --argjson guards "$guards" --arg seen "$seen" --argjson stats "$stats" --argjson live "${live:-null}" \
       --argjson wins "$wins" --arg loggedin "$([[ -s $base/user.bin ]] && echo 1 || echo 0)" \
-      --argjson players "$players" --arg macro "$macro" --arg macro_known "$macro_known" --arg disp "$disp" '
+      --argjson players "$players" --arg macro "$macro" --arg macro_known "$macro_known" --arg disp "$disp" --arg mctl "$mctl" '
       . + [ ($wins | map(select(.display == "" and (.pid | tostring) == $pid))[0] // {}) as $plain |
         (if $disp != "" then ($wins | map(select(.display == $disp))[0] // $plain) else $plain end) as $w |
         (if $disp != "" and ($w.display // "") == $disp then ("x" + ($disp | ltrimstr(":")))
@@ -218,6 +223,7 @@ status() {
           macro: $macro,
           macroState: (if $macro == "" then ""
                        elif $macro_known != "1" then "missing"
+                       elif $disp != "" and $mctl == "true" and ($guards[$disp] // "") != "" then "running"
                        elif $pl == null then "off"
                        elif $pl.paused then "waiting" else "running" end),
           label: ($e.label // $e.name),
@@ -226,7 +232,7 @@ status() {
           main: ($e.name == "main"),
           display: $disp,
           nested: ($disp != "" and ($w.display // "") == $disp),
-          guard: ($disp != "" and ($guards[$disp] // "") != ""),
+          guard: ($disp != "" and (($guards[$disp] // "") == "spot" or ($guards[$disp] // "") == "level")),
           guardMode: (if $disp != "" then ($guards[$disp] // "") else "" end),
           guardSeen: (if $disp != "" and ($guards[$disp] // "") == "spot" then $seen else "" end),
           range: ($e.range // 15),
@@ -248,8 +254,9 @@ status() {
   local upd; upd=$(update_state) || upd='{}'
   jq -nc --argjson i "$out" --arg installed "$([[ -x $PARSEC ]] && echo 1 || echo 0)" \
     --arg bwrap "$(command -v bwrap >/dev/null && echo 1 || echo 0)" --argjson macros "$macro_names" --argjson mobs "$mobs" \
+    --argjson macroDefs "$macro_defs" \
     --argjson update "$upd" \
-    '{installed: ($installed == "1"), bwrap: ($bwrap == "1"), instances: $i, macros: $macros, mobs: $mobs, update: $update}'
+    '{installed: ($installed == "1"), bwrap: ($bwrap == "1"), instances: $i, macros: $macros, macroDefs: $macroDefs, mobs: $mobs, update: $update}'
 }
 
 # ------------------------------------------------------------- list editing ---
@@ -524,6 +531,64 @@ resolve_name() {
 # The instance's macro, pinned to its window: a second instance gets a second
 # player, and only the focused one drives anything (omarchy-macro handles
 # pausing the others and letting their buttons go).
+# Macros of an instance with its own X server are played by its parsec-guard
+# ("--mode macro" when nothing else of it runs); this file says whether it
+# is on, which one and since when. Found in parsec-multi's folder, then in
+# omarchy-macro's.
+MACRO_HOME=$HOME/.config/parsec-multi/macros
+MACRO_DIRS=("$MACRO_HOME" "$HOME/.config/omarchy/macros")
+
+# omarchy-macro's macros, copied once into the plugin's own folder.
+macros_import() {
+  [[ -d $MACRO_HOME ]] && return 0
+  mkdir -p "$MACRO_HOME"
+  local f
+  for f in "$HOME"/.config/omarchy/macros/*.json; do
+    [[ -f $f ]] && cp -n "$f" "$MACRO_HOME/"
+  done
+  return 0
+}
+
+macro_list() { # [{name, events, repeat}] of the plugin's macros, for the panel and its editor
+  local files=("$MACRO_HOME"/*.json)
+  [[ -f ${files[0]} ]] || { echo '[]'; return; }
+  jq -c -n '[inputs | {name: (input_filename | split("/") | last | rtrimstr(".json")),
+    events: (.events // []), repeat: (.repeat // {count: 0, intervalMs: 0})}] | sort_by(.name)' "${files[@]}" 2>/dev/null || echo '[]'
+}
+
+macro_save() { # name json: from the panel's editor
+  local n=$1 tmp
+  [[ $n =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || fail "bad macro name: letters, digits, . _ -"
+  mkdir -p "$MACRO_HOME"
+  tmp=$(mktemp "$MACRO_HOME/.macro.XXXXXX") || fail "cannot write $MACRO_HOME"
+  if ! jq --indent 2 --arg n "$n" 'if (.events | type) == "array" then
+      {version: 1, name: $n, description: (.description // ""), window: "parsec",
+       repeat: (.repeat // {count: 0, intervalMs: 0}), moveCursor: false, watchdog: false, events: .events}
+    else error("no events") end' <<<"$2" >"$tmp" 2>/dev/null; then
+    rm -f "$tmp"
+    fail "not a macro"
+  fi
+  mv "$tmp" "$MACRO_HOME/$n.json"
+  echo "saved $n"
+}
+
+macro_remove() { # name: not while an instance plays it
+  local n=$1
+  [[ $n =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || fail "bad macro name"
+  load_cfg | jq -e --arg n "$n" 'any(.[]; .macro == $n)' >/dev/null && fail "$n is an instance's macro: pick another one there first"
+  rm -f "$MACRO_HOME/$n.json"
+  echo "removed $n"
+}
+macro_path() { local d; for d in "${MACRO_DIRS[@]}"; do [[ -r $d/$1.json ]] && { echo "$d/$1.json"; return 0; }; done; return 1; }
+macro_ctl() { echo "$LOGDIR/macro-$1.json"; }
+macro_on() { [[ $(jq -r '.on // false' "$(macro_ctl "$1")" 2>/dev/null) == true ]]; }
+macro_set() { # name true|false macro
+  local f; f=$(macro_ctl "$1")
+  mkdir -p "$LOGDIR"
+  jq -nc --argjson on "$2" --arg m "$3" --arg t "$(date +%s)" \
+    '{on: $on, macro: $m, since: (if $on then ($t | tonumber) else null end)}' >"$f.tmp" && mv "$f.tmp" "$f"
+}
+
 macro_start() {
   local n e macro addr disp
   n=$(resolve_name "$1") || exit 1
@@ -537,8 +602,11 @@ macro_start() {
     # Parsec and not the root window (see parsec-xfit, anchor_pointer).
     # In place: a pointer moved here would turn the game's camera.
     python3 "$(dirname "${BASH_SOURCE[0]}")/parsec-xfit" --anchor "$disp" 2>/dev/null || true
-    setsid -f omarchy-macro play "$macro" --display "$disp" --label "$n" >/dev/null 2>&1 </dev/null
-    return
+    # An omarchy-macro player left from before: one player at a time.
+    command -v omarchy-macro >/dev/null && omarchy-macro stop --display "$disp" >/dev/null 2>&1
+    macro_set "$n" true "$macro"
+    [[ -n $(guard_mode "$disp") ]] || guard_start "$n" macro
+    return 0
   fi
   addr=$(window_address "$n")
   [[ $addr =~ ^0x[0-9a-f]+$ ]] || { echo "$n has no window" >&2; exit 1; }
@@ -546,17 +614,33 @@ macro_start() {
 }
 
 macro_stop() {
-  local n addr disp
+  local n addr disp e
   n=$(resolve_name "$1") || exit 1
   valid_name "$n" || exit 1
-  disp=$(live_display_of "$n")
-  if [[ -n $disp ]]; then
-    omarchy-macro stop --display "$disp" --label "$n" >/dev/null 2>&1
-    return
+  if [[ -n $(display_of "$n") ]]; then
+    e=$(entry "$n") || e='{}'
+    macro_set "$n" false "$(jq -r '.macro // ""' <<<"$e")"
+    disp=$(live_display_of "$n")
+    if [[ -n $disp ]]; then
+      command -v omarchy-macro >/dev/null && omarchy-macro stop --display "$disp" --label "$n" >/dev/null 2>&1
+      # A guard there for the macro alone has nothing left to do.
+      [[ $(guard_mode "$disp") == macro ]] && pkill -f "parsec-guard.* $disp\$"
+    fi
+    return 0
   fi
   addr=$(window_address "$n")
   [[ $addr =~ ^0x[0-9a-f]+$ ]] || exit 1
   omarchy-macro stop --window "address:$addr" --label "$n" >/dev/null 2>&1
+}
+
+# Every instance's macro off (the Insert key).
+macro_stop_all() {
+  local n
+  for n in $(load_cfg | jq -r '.[].name'); do
+    valid_name "$n" && ( macro_stop "$n" ) >/dev/null 2>&1
+  done
+  command -v omarchy-macro >/dev/null && omarchy-macro stop >/dev/null 2>&1
+  return 0
 }
 
 macro_toggle() {
@@ -588,7 +672,7 @@ guard_runner() {
   fi
 }
 
-valid_mode() { [[ $1 == spot || $1 == level ]]; }
+valid_mode() { [[ $1 == spot || $1 == level || $1 == macro ]]; }
 
 # guard-start <name> [spot|level]: spot (default) keeps the character on the
 # Mimics and the Gamekeeper where it stands; level hunts the taught mobs
@@ -623,7 +707,11 @@ guard_mode() { # display -> spot | level | ""
   local line
   line=$(pgrep -af "parsec-guard.* $1\$" | head -n 1)
   [[ -z $line ]] && return
-  [[ $line == *"--mode level"* ]] && echo level || echo spot
+  case $line in
+    *"--mode level"*) echo level ;;
+    *"--mode macro"*) echo macro ;;
+    *) echo spot ;;
+  esac
 }
 
 guard_stop() {
@@ -642,7 +730,8 @@ guard_toggle() {
   valid_mode "$mode" || fail "mode must be spot or level"
   disp=$(live_display_of "$n")
   if [[ -n $disp && $(guard_mode "$disp") == "$mode" ]]; then
-    guard_stop "$n"
+    # Off for the hunting; a macro that is on plays on, in a guard of its own.
+    if macro_on "$n"; then guard_start "$n" macro; else guard_stop "$n"; fi
   else
     guard_start "$n" "$mode"
   fi
@@ -717,6 +806,9 @@ case ${1:-status} in
   guard-toggle) guard_toggle "$2" "${3:-spot}" ;;
   mob-teach)    mob_teach "$2" ;;
   mob-remove)   shift; mob_remove "$@" ;;
+  macro-save)   macro_save "$2" "$3" ;;
+  macro-stop-all) macro_stop_all ;;
+  macro-remove) macro_remove "$2" ;;
   update)       start_update ;;
   update-check) update_check ;;
   edit)   edit ;;

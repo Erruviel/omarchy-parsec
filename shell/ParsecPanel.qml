@@ -37,6 +37,19 @@ Panel {
   property string editing: ""
   readonly property var macros: info.macros || []
   readonly property var mobs: info.mobs || []
+  // The plugin's macros with their steps; the one being edited ("+" new).
+  readonly property var macroDefs: info.macroDefs || []
+  property string editingMacro: ""
+  function macroDef(name) {
+    for (var i = 0; i < macroDefs.length; i++) if (macroDefs[i].name === name) return macroDefs[i]
+    return ({})
+  }
+  function macroUsers(name) {
+    var out = []
+    for (var i = 0; i < instances.length; i++) if (instances[i].macro === name) out.push(String(instances[i].label || instances[i].name))
+    return out
+  }
+  function stepCount(def) { return (def.events || []).length }
 
   // The newest version: "behind" counts the commits this plugin is short of
   // GitHub, -1 when that cannot be told (a plugin copied in, not cloned).
@@ -218,6 +231,25 @@ Panel {
     }
   }
 
+  MacroEditorWindow {
+    anchorItem: button
+    open: root.editingMacro !== ""
+    macro: root.editingMacro === "+" ? ({}) : root.macroDef(root.editingMacro)
+    usedBy: root.editingMacro === "+" ? [] : root.macroUsers(root.editingMacro)
+    busy: root.busyName !== ""
+    fontFamily: root.fontFamily
+    foreground: root.barForeground
+    onDismissed: root.editingMacro = ""
+    onSaved: function (name, json) {
+      root.editingMacro = ""
+      root.runAction(["macro-save", name, json], name)
+    }
+    onRemoved: function (name) {
+      root.editingMacro = ""
+      root.runAction(["macro-remove", name], name)
+    }
+  }
+
   InstanceEditorWindow {
     anchorItem: button
     open: root.editing !== ""
@@ -370,6 +402,89 @@ Panel {
 
           PanelSeparator {
             visible: root.instances.length > 0
+            foreground: root.barForeground
+          }
+
+          // The macros, each with its steps a click away.
+          Item {
+            width: parent.width
+            height: Math.max(macrosHead.implicitHeight, newMacro.implicitHeight)
+            Text {
+              id: macrosHead
+              anchors.left: parent.left
+              anchors.verticalCenter: newMacro.verticalCenter
+              textFormat: Text.PlainText
+              text: strings.t("macros.title")
+              color: root.barForeground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+            Button {
+              id: newMacro
+              anchors.right: parent.right
+              iconText: "󰐕"
+              text: strings.t("macros.new")
+              fontSize: Style.font.caption
+              bordered: true
+              foreground: root.barForeground
+              fontFamily: root.fontFamily
+              onClicked: root.editingMacro = "+"
+            }
+          }
+
+          Repeater {
+            model: root.macroDefs
+            Item {
+              required property var modelData
+              width: parent.width
+              implicitHeight: Math.max(macroText.implicitHeight, editMacro.implicitHeight)
+              opacity: root.busyName === String(modelData.name) ? 0.5 : 1
+              Column {
+                id: macroText
+                anchors.left: parent.left
+                anchors.right: editMacro.left
+                anchors.rightMargin: Style.space(8)
+                anchors.verticalCenter: parent.verticalCenter
+                Text {
+                  width: parent.width
+                  elide: Text.ElideRight
+                  textFormat: Text.PlainText
+                  text: String(modelData.name)
+                  color: root.barForeground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+                Text {
+                  width: parent.width
+                  elide: Text.ElideRight
+                  textFormat: Text.PlainText
+                  text: {
+                    var users = root.macroUsers(String(modelData.name))
+                    return strings.t("macros.detail").arg(Commons.I18n.formatNumber(root.stepCount(modelData)))
+                      + (users.length ? "  ·  " + users.join(", ") : "")
+                  }
+                  color: root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                }
+              }
+              Button {
+                id: editMacro
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                iconText: "󰏫"
+                text: strings.t("macros.edit")
+                fontSize: Style.font.caption
+                bordered: true
+                enabled: root.busyName === ""
+                foreground: root.barForeground
+                fontFamily: root.fontFamily
+                onClicked: root.editingMacro = String(modelData.name)
+              }
+            }
+          }
+
+          PanelSeparator {
             foreground: root.barForeground
           }
 
