@@ -3205,9 +3205,12 @@ class Follower:
                     at = state.get("macro_at")
                     if not self.started and self.saved_spot is not None and at and self.saved_macro and abs(at - self.saved_macro) <= 5:
                         self.keep_spot = True
-                if on:
+                # The macro alone presses its keys and nothing else: no click (it
+                # only wakes Parsec's mouse for turning; on a buffer it could move
+                # the character), no camera.
+                if on and self.mode != "macro":
                     self.recapture()
-                    if not self.resumed and not self.keep_spot and self.mode != "macro":
+                    if not self.resumed and not self.keep_spot:
                         tries, done = self.inp.set_camera()
                         log("camera", tries=tries, done=done)
                 self.resumed = False
@@ -3223,7 +3226,8 @@ class Follower:
             # Lying dead (the macro is off): wait for life, reviving if it
             # died at work (also when that was before a restart of the guard).
             if not self.check_alive(rgb, now):
-                self.try_revive(rgb, now)
+                if self.mode != "macro":  # the macro alone leaves the character to the player
+                    self.try_revive(rgb, now)
                 return
         if not self.macro_on and self.returning is None:
             self.stop()
