@@ -64,5 +64,18 @@
   "update.waiting": "%1 new version(s) on GitHub: click to update",
   "update.running": "Updating...",
   "update.confirm": "Update the plugin and omarchy-macro from GitHub? The guards go back on the new code between fights, and the bar reloads. Macros and settings are left alone.",
-  "update.confirmYes": "Update"
+  "update.confirmYes": "Update",
+  "row.spot": "spot %1, %2",
+  "mobs.detailFor": "%1 · name %2 px · reach %3 · %4",
+  "live.dead": "lying dead",
+  "live.idle": "waiting for the macro",
+  "live.home": "walking back to the spot",
+  "live.chase": "after the Gamekeeper",
+  "live.look": "looking round",
+  "live.respawn": "waiting for the respawn",
+  "live.hunt": "running to a mob",
+  "live.search": "looking for mobs",
+  "live.fight": "fighting",
+  "live.fps": "%1 fps",
+  "live.posLost": "cannot read the coordinates for %1 s: is something over them?"
 }

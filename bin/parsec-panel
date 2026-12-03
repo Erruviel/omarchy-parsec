@@ -198,11 +198,15 @@ status() {
     [[ -n $macro && -r $macro_dir/$macro.json ]] && macro_known=1
     local seen=""
     [[ -n $disp ]] && seen=$(grep -o '"event": "seen", "time": "[0-9:]*"' "$LOGDIR/guard-$n.log" 2>/dev/null | tail -n 1 | grep -o '[0-9:]*"$' | tr -d '"')
-    local stats
-    stats=$(jq -c '{kills: (.kills // 0), deaths: (.deaths // [])}' "$LOGDIR/guard-$n.json" 2>/dev/null) || stats=""
-    [[ -n $stats ]] || stats='{"kills":0,"deaths":[]}'
+    local stats live=null
+    stats=$(jq -c '{kills: (.kills // 0), deaths: (.deaths // []), causes: (.causes // []), spot: (.spot // null)}' "$LOGDIR/guard-$n.json" 2>/dev/null) || stats=""
+    [[ -n $stats ]] || stats='{"kills":0,"deaths":[],"causes":[],"spot":null}'
+    # What its guard is doing, written every second: older than 5 s is stale.
+    if [[ -n $disp && -r $LOGDIR/guard-$n-live.json ]] && (( $(date +%s) - $(stat -c %Y "$LOGDIR/guard-$n-live.json") <= 5 )); then
+      live=$(jq -c . "$LOGDIR/guard-$n-live.json" 2>/dev/null) || live=null
+    fi
     out=$(jq -c --argjson e "$e" --arg pid "$pid" --argjson conn "$conn" --arg host "$host" \
-      --argjson guards "$guards" --arg seen "$seen" --argjson stats "$stats" \
+      --argjson guards "$guards" --arg seen "$seen" --argjson stats "$stats" --argjson live "${live:-null}" \
       --argjson wins "$wins" --arg loggedin "$([[ -s $base/user.bin ]] && echo 1 || echo 0)" \
       --argjson players "$players" --arg macro "$macro" --arg macro_known "$macro_known" --arg disp "$disp" '
       . + [ ($wins | map(select(.display == "" and (.pid | tostring) == $pid))[0] // {}) as $plain |
@@ -229,6 +233,9 @@ status() {
           sound: ($e.sound != false),
           kills: $stats.kills,
           deaths: $stats.deaths,
+          causes: $stats.causes,
+          spot: $stats.spot,
+          live: (if $disp != "" and ($guards[$disp] // "") != "" then $live else null end),
           loggedIn: ($loggedin == "1"),
           running: ($pid != ""),
           pid: ($pid | if . == "" then null else tonumber end),
@@ -663,14 +670,18 @@ mob_teach() {
   return $rc
 }
 
-mob_remove() {
-  local id=$1 tmp
-  [[ $id =~ ^mob-[0-9]+$ ]] || fail "bad mob id"
+mob_remove() { # id... (the panel forgets a mob taught several times at once)
+  local id tmp ids
+  (( $# )) || fail "bad mob id"
+  for id in "$@"; do [[ $id =~ ^mob-[0-9]+$ ]] || fail "bad mob id"; done
   [[ -r $MOBS ]] || fail "no taught mobs"
+  ids=$(printf '%s\n' "$@" | jq -Rsc 'split("\n") | map(select(. != ""))')
   tmp=$(mktemp "$(dirname "$MOBS")/.mobs.XXXXXX") || fail "cannot write $MOBS"
-  jq --indent 1 --arg id "$id" 'map(select(.id != $id))' "$MOBS" > "$tmp" && mv "$tmp" "$MOBS"
-  rm -f "$(dirname "$MOBS")/mobs/$id.png"
-  echo "forgot $id"
+  jq --indent 1 --argjson ids "$ids" 'map(select(.id as $i | $ids | index($i) | not))' "$MOBS" > "$tmp" && mv "$tmp" "$MOBS"
+  for id in "$@"; do
+    rm -f "$(dirname "$MOBS")/mobs/$id.png" "$(dirname "$MOBS")/mobs/$id-frame.png"
+    echo "forgot $id"
+  done
 }
 
 edit() {
@@ -705,7 +716,7 @@ case ${1:-status} in
   guard-stop)   guard_stop "$2" ;;
   guard-toggle) guard_toggle "$2" "${3:-spot}" ;;
   mob-teach)    mob_teach "$2" ;;
-  mob-remove)   mob_remove "$2" ;;
+  mob-remove)   shift; mob_remove "$@" ;;
   update)       start_update ;;
   update-check) update_check ;;
   edit)   edit ;;

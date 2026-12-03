@@ -137,9 +137,31 @@ Panel {
     runAction(["mob-teach", inst.name], inst.name)
   }
 
-  function removeMob(id) {
+  // One row per mob taught several times (seven Snow Gorgons on vm2 were seven
+  // rows): same instance, a name of the same colour and width. Forget takes
+  // them all.
+  readonly property var mobGroups: {
+    var groups = []
+    for (var i = 0; i < mobs.length; i++) {
+      var m = mobs[i]
+      var g = null
+      for (var k = 0; k < groups.length && !g; k++) {
+        var f = groups[k].mob
+        var dh = Math.abs(Number(f.hue || 0) - Number(m.hue || 0)) % 360
+        if (String(f.instance || "") === String(m.instance || "")
+            && Math.min(dh, 360 - dh) <= 6
+            && Math.abs(Number(f.width || 0) - Number(m.width || 0)) <= 0.1 * Number(f.width || 1))
+          g = groups[k]
+      }
+      if (g) g.ids.push(String(m.id))
+      else groups.push({ mob: m, ids: [String(m.id)] })
+    }
+    return groups
+  }
+
+  function removeMob(ids) {
     if (busyName !== "") return
-    runAction(["mob-remove", id], id)
+    runAction(["mob-remove"].concat(ids), ids[0])
   }
 
   // How far (metres) parsec-guard may run after the Gamekeeper; it reads the
@@ -362,11 +384,12 @@ Panel {
           }
 
           Repeater {
-            model: root.mobs
+            model: root.mobGroups
             MobRow {
               required property var modelData
               width: parent.width
-              mob: modelData
+              mob: modelData.mob
+              ids: modelData.ids
             }
           }
 
@@ -423,6 +446,7 @@ Panel {
   component MobRow: Item {
     id: mobRow
     property var mob: ({})
+    property var ids: []
     readonly property var colour: mob.colour || [200, 200, 200]
 
     implicitHeight: Math.max(thumb.height, facts.implicitHeight, forget.implicitHeight) + Style.space(4)
@@ -464,7 +488,7 @@ Panel {
         width: parent.width
         elide: Text.ElideRight
         textFormat: Text.PlainText
-        text: String(mobRow.mob.id || "")
+        text: String(mobRow.mob.id || "") + (mobRow.ids.length > 1 ? "  ×" + mobRow.ids.length : "")
         color: root.barForeground
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
@@ -474,7 +498,8 @@ Panel {
         width: parent.width
         elide: Text.ElideRight
         textFormat: Text.PlainText
-        text: strings.t("mobs.detail")
+        text: strings.t("mobs.detailFor")
+          .arg(String(mobRow.mob.instance || "?"))
           .arg(Commons.I18n.formatNumber(Math.round(Number(mobRow.mob.width || 0))))
           .arg(Commons.I18n.formatNumber(Math.round(Number(mobRow.mob.near || 0))))
           .arg(String(mobRow.mob.taught || ""))
@@ -495,7 +520,7 @@ Panel {
       enabled: root.busyName === ""
       foreground: root.dim
       fontFamily: root.fontFamily
-      onClicked: root.removeMob(String(mobRow.mob.id))
+      onClicked: root.removeMob(mobRow.ids.length ? mobRow.ids : [String(mobRow.mob.id)])
     }
   }
 
@@ -512,6 +537,7 @@ Panel {
       var ws = inst.winWorkspace !== null && inst.winWorkspace !== undefined ? inst.winWorkspace : inst.workspace
       if (ws !== null && ws !== undefined) parts.push(strings.t("row.workspace").arg(Commons.I18n.formatNumber(ws)))
       if (inst.display) parts.push(strings.t("row.display").arg(String(inst.display)))
+      if (inst.spot && inst.spot.length === 2) parts.push(strings.t("row.spot").arg(String(inst.spot[0])).arg(String(inst.spot[1])))
       if (connected) parts.push(strings.t("row.connected").arg(String(inst.host || "")))
       else if (running) parts.push(strings.t("row.idle"))
       else if (!inst.loggedIn) parts.push(strings.t("row.notLoggedIn"))
@@ -526,6 +552,22 @@ Panel {
     readonly property string guardMode: String(inst.guardMode || "")
     readonly property int kills: Number(inst.kills || 0)
     readonly property var deaths: inst.deaths || []
+    readonly property var causes: inst.causes || []
+    readonly property var live: inst.live || null
+    // The last deaths, newest first, each with a guess at what killed it.
+    readonly property string deathsText: {
+      if (deaths.length === 0) return "--:--"
+      var icons = { player: "󰀄", keeper: "󰓾", mimic: "󰜦" }
+      var out = []
+      for (var i = deaths.length - 1; i >= Math.max(0, deaths.length - 3); i--)
+        out.push(String(deaths[i]) + (icons[causes[i]] ? " " + icons[causes[i]] : ""))
+      return out.join("  ")
+    }
+    readonly property string liveText: {
+      if (!live) return ""
+      if (Number(live.posLost || 0) > 0) return strings.t("live.posLost").arg(Commons.I18n.formatNumber(Number(live.posLost)))
+      return strings.t("live." + String(live.doing || "idle")) + "  ·  " + strings.t("live.fps").arg(Commons.I18n.formatNumber(Number(live.fps || 0)))
+    }
 
     // The name line with all its buttons, icons only (what each does is in its
     // tooltip); below it the range slider across the full width.
@@ -590,7 +632,7 @@ Panel {
 
           Text {
             textFormat: Text.PlainText
-            text: "† " + (row.deaths.length > 0 ? row.deaths.slice(-3).reverse().join(" ") : "--:--")
+            text: "† " + row.deathsText
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -604,6 +646,18 @@ Panel {
         textFormat: Text.PlainText
         text: row.detail
         color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+      }
+
+      // What its guard is doing right now; red while it cannot read where it is.
+      Text {
+        visible: row.liveText !== ""
+        width: parent.width
+        elide: Text.ElideRight
+        textFormat: Text.PlainText
+        text: row.liveText
+        color: row.live && Number(row.live.posLost || 0) > 0 ? "#e06c75" : root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
       }

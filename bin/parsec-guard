@@ -203,6 +203,11 @@ RUN_SPEED = 8.0  # units a second (measured on main: 25 in 3 s)
 HEADING_RUN = 14.0  # units run straight before the way is read off the coordinates: at 6 a misread of 3 turned it round (23:49)
 STATUS_LATE = 8.0  # s after a death that a status of the macro cannot be trusted
 KILL_SURE = 6.0  # s with his name gone from close by and no shot: he counts as killed (the game does not say)
+POS_LOST_WARN = 60.0  # s without a sure reading of the coordinates, macro on: a notification (a quest window over them lost three characters)
+CAUSE_PL = {"player": "gracz", "keeper": "Gamekeeper", "mimic": "Mimiki"}
+DEATHS_WINDOW = 300.0  # s: a second death within this at the spot is a notification (players camped it: Spade, CoronA, MaarrK)
+SPOT_MOVED = 25.0  # units: a spot saved this far from the last one is a notification (misread spots 80-200 units off were walked back to)
+LIVE_EVERY = 1.0  # s between writes of what it is doing, for the panel
 STATS_SAME = 15.0  # units: a macro started this near the spot, after a death, keeps the count
 BACK_WAIT = 4.0  # s since the Gamekeeper was last seen before it walks back to the spot
 WALK_CLICK = 2.0  # s at least between clicks that give Parsec the mouse back on the way home
@@ -232,6 +237,7 @@ CHILD_ENV = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
 CHILD_ENV["PATH"] = os.pathsep.join(
     p for p in os.environ.get("PATH", "").split(os.pathsep) if not os.path.exists(os.path.join(os.path.dirname(p), "pyvenv.cfg"))
 )
+QUIET_ENV = dict(CHILD_ENV, OMARCHY_MACRO_QUIET="1")  # omarchy-macro without its notifications, for what the bot does by itself
 
 
 class XImage(ctypes.Structure):
@@ -1087,6 +1093,15 @@ def death_sound() -> None:
         log("sound-failed", error=str(e))
 
 
+def notify(instance: str, message: str, urgency: str = "normal") -> None:
+    """A desktop notification named after the instance."""
+    try:
+        subprocess.Popen(["notify-send", "-a", "Parsec", "-u", urgency, "Parsec", f"{instance}: {message}"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=CHILD_ENV)
+    except OSError as e:
+        log("notify-failed", error=str(e))
+
+
 def instance_state(instance: str) -> dict:
     out = subprocess.run([PANEL, "status"], capture_output=True, text=True, env=CHILD_ENV).stdout
     return next((i for i in json.loads(out or "{}").get("instances", []) if i.get("name") == instance), {})
@@ -1656,6 +1671,13 @@ class Follower:
         self.spot_yaw = None  # yaw when the macro was started: the way to face at the spot
         self.kills = int(saved.get("kills", 0))  # Gamekeepers killed since the macro was started at this spot (shown in the panel)
         self.deaths = [str(d) for d in saved.get("deaths", [])]  # the times the character died since then
+        causes = [str(c) for c in saved.get("causes", [])]
+        self.causes = ([""] * len(self.deaths) + causes)[-len(self.deaths):] if self.deaths else []  # what killed it, by the deaths: keeper, player, mimic
+        self.death_times: list[float] = []  # when it died, this run of the guard: two close together are a notification
+        self.blows: list[tuple[float, float]] = []  # (when, HP lost) of the big blows of the last seconds: what killed it
+        self.macro_since = time.time()  # since when the macro runs: no coordinates for a minute from then on is a notification
+        self.pos_warned = False
+        self.live_at = 0.0
         self.stats_spot = None  # where these were counted
         self.kill_due = None  # when he went from close by: killed, if nothing shoots for KILL_SURE s
         self.died_at = 0.0
@@ -1802,22 +1824,23 @@ class Follower:
 
     def save(self) -> None:
         with open(self.state_file, "w") as f:
-            json.dump({"spot": self.anchor and list(self.anchor), "macro_at": self.macro_at, "revive_to": self.revive_to and list(self.revive_to), "upr_cal": round(self.upr, 1), "calibrated": self.calibrated, "kills": self.kills, "deaths": self.deaths}, f)
+            json.dump({"spot": self.anchor and list(self.anchor), "macro_at": self.macro_at, "revive_to": self.revive_to and list(self.revive_to), "upr_cal": round(self.upr, 1), "calibrated": self.calibrated, "kills": self.kills, "deaths": self.deaths, "causes": self.causes}, f)
 
     def poll(self) -> None:
         state = instance_state(self.instance)
         state["macro_at"] = macro_started(state["display"]) if state.get("display") else None
         self.polled = state
 
-    def macro_stop(self) -> None:
-        subprocess.run([PANEL, "macro-stop", self.instance], capture_output=True, env=CHILD_ENV)
+    def macro_stop(self, quiet: bool = False) -> None:
+        subprocess.run([PANEL, "macro-stop", self.instance], capture_output=True, env=QUIET_ENV if quiet else CHILD_ENV)
 
     def resume_macro(self) -> None:
         self.resumed = True
         state = instance_state(self.instance)
         if state.get("macroState") == "off" and state.get("macro") and state.get("display"):
+            # Quiet: back on after its own walk, it said nothing when it went off either.
             subprocess.Popen(["setsid", "-f", "omarchy-macro", "play", state["macro"], "--display", state["display"], "--label", self.instance],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=CHILD_ENV)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=QUIET_ENV)
         self.macro_checked = time.time() + 3  # give it time to show as running
 
     # --------------------------------------------------------- the position
@@ -1920,7 +1943,7 @@ class Follower:
         self.heading_from = self.heading = self.step_from = None
         self.home_turns = self.step_stuck = 0
         if self.macro_on and not self.paused_macro:
-            self.macro_stop()
+            self.macro_stop(quiet=True)  # two notifications a walk back, every few minutes, said nothing
             self.paused_macro = True
         log("home-walk", why=why, pos=self.pos and list(self.pos), to=list(to))
 
@@ -2137,6 +2160,7 @@ class Follower:
                         self.shot_at = now
                         self.fight_on(now)
                         log("keeper-hit", lost=round(self.hp_last - hp, 3), hp=round(hp, 2))
+                        self.blows = [b for b in self.blows if now - b[0] < 15] + [(now, self.hp_last - hp)]
                 self.hp_last = hp
                 if hp < 0.01:
                     self.hp_empty = self.hp_empty or now
@@ -2162,7 +2186,13 @@ class Follower:
             self.died_at = now
             self.kill_due = None
             if self.revive_to is None:  # not the same death again after a restart of the guard
+                cause = self.death_cause(now)
                 self.deaths = (self.deaths + [time.strftime("%H:%M")])[-20:]
+                self.causes = (self.causes + [cause])[-20:]
+                self.death_times = [t for t in self.death_times if now - t < DEATHS_WINDOW] + [now]
+                if len(self.death_times) >= 2:
+                    notify(self.instance, f"{len(self.death_times)}. śmierć w {round(DEATHS_WINDOW / 60)} min na tym spocie ({CAUSE_PL.get(cause, cause)}). Makro zatrzymane: rozważ inny spot albo przerwę.", "critical")
+                    log("deaths-close", n=len(self.death_times), cause=cause)
             # Working when it died (the macro on, or the bot walking it with
             # the macro off): revive it. Kept in the file, so a restart of the
             # guard still knows.
@@ -2185,6 +2215,47 @@ class Follower:
                 self.macro_on = False
                 self.macro_checked = now
         return not self.dead
+
+    def death_cause(self, now: float) -> str:
+        """A guess from the last blows: one taking half the HP is a player; the
+        Gamekeeper's are a tenth or so each, in a row, and he was about; else
+        the Mimics wore it down."""
+        recent = [lost for t, lost in self.blows if now - t < 12]
+        if any(lost >= 0.45 for lost in recent):
+            return "player"
+        if now - self.keeper_seen < 20 or len(recent) >= 3:
+            return "keeper"
+        return "mimic"
+
+    def write_live(self, now: float) -> None:
+        """What it is doing, for the panel's line under the instance."""
+        if self.dead:
+            doing = "dead"
+        elif not self.macro_on and self.returning is None:
+            doing = "idle"
+        elif self.returning is not None:
+            doing = "home"
+        elif self.chasing:
+            doing = "chase"
+        elif self.sweep is not None or self.look_out:
+            doing = "look"
+        elif self.mode == "spot" and now < getattr(self, "quiet_until", 0.0):
+            doing = "respawn"
+        elif self.mode == "level":
+            doing = "hunt" if self.lock is not None else "search"
+        else:
+            doing = "fight"
+        lost = now - max(self.pos_time, self.macro_since)
+        state = {"at": round(now), "doing": doing, "fps": round(self.frames / max(now - self.frames_from, 0.1), 1),
+                 "posLost": round(lost) if self.macro_on and not self.dead and lost > 10 else 0,
+                 "spot": self.anchor and list(self.anchor)}
+        path = self.state_file[: -len(".json")] + "-live.json"
+        try:
+            with open(path + ".tmp", "w") as f:
+                json.dump(state, f)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass
 
     # ------------------------------------------------------------- looking
 
@@ -2790,6 +2861,9 @@ class Follower:
         self.frames += 1
         self.film(rgb, now)
         self.per_px = 1080 / game_rect(rgb.shape[1], rgb.shape[0])[3]
+        if now - self.live_at >= LIVE_EVERY:
+            self.live_at = now
+            self.write_live(now)
         if now - self.macro_checked > 5:
             self.macro_checked = now
             # In the background: the panel's status takes a good part of a second.
@@ -2828,6 +2902,8 @@ class Follower:
                 self.macro_at = state["macro_at"]  # also after a walk: the bot restarts it
                 self.save()
             if self.returning is None:
+                if on and not self.macro_on:
+                    self.macro_since = now
                 self.macro_on = on
         if self.dead or (self.revive_to is not None and self.returning is None):
             # Lying dead (the macro is off): wait for life, reviving if it
@@ -2843,6 +2919,13 @@ class Follower:
 
         self.update_position(rgb, now)
         self.parts[3] += time.time() - now
+        lost = now - max(self.pos_time, self.macro_since)
+        if lost > POS_LOST_WARN and not self.pos_warned:
+            self.pos_warned = True
+            notify(self.instance, "od minuty nie widzę współrzędnych pod minimapą: coś je zasłania (okno zadania?). Bez nich nie wrócę na spot.", "critical")
+            log("pos-lost", s=round(lost))
+        elif lost < 5:
+            self.pos_warned = False
         if not self.check_alive(rgb, now):
             return
         self.keep_button(now)
@@ -2871,8 +2954,11 @@ class Follower:
             # after a death it would wipe the very time it is there to show.
             same = self.stats_spot or self.saved_spot
             if not kept and not (self.deaths and same and math.hypot(self.anchor[0] - same[0], self.anchor[1] - same[1]) <= STATS_SAME):
-                self.kills, self.deaths = 0, []
-            self.stats_spot = self.anchor
+                self.kills, self.deaths, self.causes = 0, [], []
+            if not kept and same and math.hypot(self.anchor[0] - same[0], self.anchor[1] - same[1]) > SPOT_MOVED:
+                notify(self.instance, f"nowy spot {self.anchor[0]}, {self.anchor[1]}, poprzedni {same[0]}, {same[1]} ({round(math.hypot(self.anchor[0] - same[0], self.anchor[1] - same[1]))} jednostek dalej). Jeśli to pomyłka, stań na miejscu i włącz makro jeszcze raz.")
+                log("spot-moved", frm=list(same), to=list(self.anchor))
+            self.stats_spot = self.saved_spot = self.anchor
             self.keep_spot = False
             self.save()
             self.next_sweep = now + SWEEP_EVERY

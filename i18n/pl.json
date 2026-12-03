@@ -64,5 +64,18 @@
   "update.waiting": "Nowe wersje na GitHubie: %1. Kliknij, żeby zaktualizować",
   "update.running": "Aktualizuję...",
   "update.confirm": "Zaktualizować plugin i omarchy-macro z GitHuba? Strażnicy wrócą na nowy kod między walkami, a pasek się przeładuje. Makra i ustawienia zostają bez zmian.",
-  "update.confirmYes": "Aktualizuj"
+  "update.confirmYes": "Aktualizuj",
+  "row.spot": "spot %1, %2",
+  "mobs.detailFor": "%1 · nazwa %2 px · zasięg %3 · %4",
+  "live.dead": "leży martwy",
+  "live.idle": "czeka na makro",
+  "live.home": "wraca na spot",
+  "live.chase": "goni Gamekeepera",
+  "live.look": "rozgląda się",
+  "live.respawn": "czeka na respawn",
+  "live.hunt": "biegnie do moba",
+  "live.search": "szuka mobów",
+  "live.fight": "bije",
+  "live.fps": "%1 kl./s",
+  "live.posLost": "nie widzi współrzędnych od %1 s: coś je zasłania?"
 }
