@@ -1188,6 +1188,20 @@ def _glyph_spans(gray: np.ndarray, top: int, bot: int, cx: int) -> list[tuple[in
         elif not on and start is not None:
             groups.append((start, x - 1))
             start = None
+    # Two digits touching make one group twice as wide: the 4 and 9 of 1349
+    # did, the minimap's + button became the fourth digit and the 9 was never
+    # read (vm1 on its spot for 10 minutes, 3.12). Split at the darkest column.
+    wide = sorted(b - a + 1 for a, b in groups if b - a >= 3)  # not the 1s and the comma
+    if wide:
+        normal = wide[len(wide) // 2]
+        split = []
+        for a, b in groups:
+            if b - a + 1 > 1.7 * normal and b - a >= 6:
+                m = a + 2 + int(np.argmin(col[a + 2 : b - 1]))
+                split += [(a, m - 1), (m + 1, b)]
+            else:
+                split.append((a, b))
+        groups = split
     # The comma: the narrow group over the column its foot was found in. A 7
     # ends right by it, and a fixed gap of one column lost it (3137, main 15:20).
     comma = [g for g in groups if g[0] - 1 <= cx <= g[1] + 1 and g[1] - g[0] <= 2]
