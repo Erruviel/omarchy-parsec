@@ -269,6 +269,7 @@ class Screen:
         if not self.dpy:
             sys.exit(f"cannot open {display}")
         self.root = X.XDefaultRootWindow(self.dpy)
+        self.mapping = None  # from grab()'s picture back to this screen (normalize)
         self.shm_image = self.shm_pixels = None
         self.shm_size = (0, 0)
         self.seg = ShmSegment()
@@ -337,6 +338,19 @@ class Screen:
         return w.value, h.value
 
     def grab(self) -> np.ndarray:
+        """The picture as the bot was tuned on, whatever the screen: the game
+        part scaled to 1920x1080 in a 1920x1200 frame (see normalize)."""
+        rgb, self.mapping = normalize(self.grab_raw())
+        return rgb
+
+    def to_screen(self, x: float, y: float) -> tuple[int, int]:
+        """A place in grab()'s picture on the instance's real screen."""
+        if self.mapping is None:
+            return round(x), round(y)
+        gx, gy, sx, sy = self.mapping
+        return round(gx + x * sx), round(gy + (y - REF_GAME[1]) * sy)
+
+    def grab_raw(self) -> np.ndarray:
         w, h = self.size()
         if self.Xext:
             if self.shm_size != (w, h):
@@ -356,6 +370,66 @@ class Screen:
         finally:
             self.X.XFree(img.contents.data)
             self.X.XFree(img)
+
+
+# Everything in pixels here (distances, name sizes, pixel counts, the digit
+# patterns) was measured on a 1920x1200 screen, its game picture 1920x1080.
+# Another screen, or a window of another size, scales the game picture with
+# it, and those stop fitting: so every frame is scaled to that size first.
+REF_SIZE = (1920, 1200)
+REF_GAME = (0, 60, 1920, 1080)
+_RESIZE: dict = {}
+
+
+def _resize(img: np.ndarray, w: int, h: int) -> np.ndarray:
+    """Each pixel taken from the nearest one: 5 ms a frame. Smooth (bilinear)
+    took 85-105 ms in numpy, a frame rate of 15 down to 5."""
+    sh, sw = img.shape[:2]
+    key = (sw, sh, w, h)
+    if key not in _RESIZE:
+        _RESIZE[key] = (np.minimum(((np.arange(h) + 0.5) * sh / h).astype(np.intp), sh - 1),
+                        np.minimum(((np.arange(w) + 0.5) * sw / w).astype(np.intp), sw - 1))
+    ys, xs = _RESIZE[key]
+    return np.take(np.take(img, ys, 0), xs, 1)
+
+
+_LAST = (None, None, None)  # (the picture normalize gave, the screen it came from, the mapping)
+
+
+def sharp_part(rgb: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> np.ndarray:
+    """rgb[y0:y1, x0:x1], when rgb is a scaled picture of the screen, taken from
+    the screen itself, bilinear at exactly the places those pixels stand for:
+    the digits under the minimap need every stroke, which the nearest pixel
+    loses. At the same scale it is the screen's pixels as they are."""
+    out, raw, mapping = _LAST
+    if out is not rgb or mapping is None:
+        return rgb[y0:y1, x0:x1]
+    gx, gy, sx, sy = mapping
+    ys = np.clip(gy + (np.arange(y0, y1) - REF_GAME[1] + 0.5) * sy - 0.5, 0, raw.shape[0] - 1)
+    xs = np.clip(gx + (np.arange(x0, x1) + 0.5) * sx - 0.5, 0, raw.shape[1] - 1)
+    iy, ix = ys.astype(np.intp), xs.astype(np.intp)
+    jy, jx = np.minimum(iy + 1, raw.shape[0] - 1), np.minimum(ix + 1, raw.shape[1] - 1)
+    wy, wx = (ys - iy).astype(np.float32)[:, None, None], (xs - ix).astype(np.float32)[None, :, None]
+    top = raw[iy].astype(np.float32)
+    rows = top + (raw[jy].astype(np.float32) - top) * wy
+    left = rows[:, ix]
+    return (left + (rows[:, jx] - left) * wx + 0.5).astype(np.uint8)
+
+
+def normalize(rgb: np.ndarray) -> tuple[np.ndarray, tuple[int, int, float, float] | None]:
+    """The screen as the bot knows it, and how to get back: (picture, None) when
+    it is that size already, else (picture, (game x, game y, x scale, y scale))."""
+    h, w = rgb.shape[:2]
+    if (w, h) == REF_SIZE:
+        return rgb, None
+    gx, gy, gw, gh = game_rect(w, h)
+    rx, ry, rw, rh = REF_GAME
+    out = np.zeros((REF_SIZE[1], REF_SIZE[0], 3), np.uint8)
+    out[ry : ry + rh, rx : rx + rw] = _resize(rgb[gy : gy + gh, gx : gx + gw], rw, rh)
+    mapping = (gx, gy, gw / rw, gh / rh)
+    global _LAST
+    _LAST = (out, rgb, mapping)
+    return out, mapping
 
 
 def game_rect(w: int, h: int) -> tuple[int, int, int, int]:
@@ -1048,6 +1122,7 @@ class Input:
         pointer, so the game takes it where it is). The pointer stays there:
         moved back, with the window gone, the game reads a jerk of the camera."""
         self.xt.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
+        x, y = self.screen.to_screen(x, y)  # found on the scaled picture
         # From beside it: with the pointer there already no motion goes out, and
         # click after click went unheard (13 at 13:27, the character left lying).
         self.xt.XTestFakeMotionEvent(self.screen.dpy, -1, int(x) - 12, int(y) + 3, 0)
@@ -1619,6 +1694,11 @@ def read_coords(rgb: np.ndarray, near: tuple[int, int] | None = None, reach: int
         boxes = COORD_BOXES[:-1]  # the whole picture takes 2 s: now and then only, or the bot stands (0.3 frames a second, vm2 14.11)
     elif not COORD_AT:
         COORD_FULL_AT = time.time()
+    # A smaller screen: its own small digits read better than blown up ones
+    # (1600x900: 11 of 24 against 4); a larger one gets the scaled picture,
+    # sharp where the digits are (2560x1600: 20 of 24 against 17).
+    out, raw, mapping = _LAST
+    src = raw if out is rgb and mapping is not None and mapping[2] < 1 else rgb
     for box in boxes:
         # A 1 is narrow, so the digits beside it sit off their places: 3191
         # read as 3139, 3181 as 3481. Each place read both ways, each digit
@@ -1627,7 +1707,7 @@ def read_coords(rgb: np.ndarray, near: tuple[int, int] | None = None, reach: int
         # snow map's minimap and never the numbers under it (vm2, 14.11).
         for split in (False, True):
             COORD_SPLIT = split
-            r = _read_coords_in(rgb, box, near, reach)
+            r = _read_coords_in(src, box, near, reach)
             if r is not None and (best is None or r[0][2] > best[2]):
                 best, hit = r
         COORD_SPLIT = False
@@ -1651,7 +1731,7 @@ def _read_coords_in(rgb: np.ndarray, box: tuple[float, float, float, float], nea
     sh, sw, _ = rgb.shape
     gx, gy, gw, gh = game_rect(sw, sh)
     x0, y0 = int(gx + box[0] * gw), int(gy + box[1] * gh)
-    sub = rgb[y0 : int(gy + box[3] * gh), x0 : int(gx + box[2] * gw)].astype(np.int32)
+    sub = sharp_part(rgb, x0, y0, int(gx + box[2] * gw), int(gy + box[3] * gh)).astype(np.int32)
     # The digits sit in a small dark grey box; the ground around the minimap
     # can be just as bright as they are. Find the box first: a patch with no
     # colour in it, mostly dark, with some white. Other text on dark ground
