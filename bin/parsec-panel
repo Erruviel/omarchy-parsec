@@ -599,7 +599,17 @@ guard_start() {
   fi
   guard_runner
   mkdir -p "$LOGDIR"
-  setsid -f "${GUARD[@]}" --hunt "$n" --mode "$mode" "$disp" >"$LOGDIR/guard-$n.log" 2>&1 </dev/null
+  # The last run's log goes on the end of a history, not away: what a guard
+  # did before a restart was lost every time (vm1 and vm2 not walking back).
+  local log=$LOGDIR/guard-$n.log hist=$LOGDIR/guard-$n-history.log
+  if [[ -s $log ]]; then
+    { printf '{"event": "restart", "date": "%s"}\n' "$(date '+%F %T')"; cat "$log"; } >>"$hist"
+    # Kept to the last 200k lines, some days of farming.
+    if (( $(wc -l <"$hist") > 250000 )); then
+      tail -n 200000 "$hist" >"$hist.tmp" && mv "$hist.tmp" "$hist"
+    fi
+  fi
+  setsid -f "${GUARD[@]}" --hunt "$n" --mode "$mode" "$disp" >"$log" 2>&1 </dev/null
 }
 
 guard_mode() { # display -> spot | level | ""
