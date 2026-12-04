@@ -3103,6 +3103,14 @@ class Follower:
             self.inp.skill()
             log("heal-try", hp=round(self.hp_last, 2))
         if self.sweep is not None:
+            if not self.sweep_fast and now - self.shot_at < 1.5:
+                # Shot during a calm look round: on as one under fire, at once.
+                # Calm, it went on slowly for 3 s and two of his blows before
+                # looking for him (vm1 17:23:52, 4.12).
+                self.sweep_fast = self.look_out = True
+                left, next_at = self.sweep
+                self.sweep = (left, min(next_at, now))
+                log("sweep-hurried", left=left)
             if under_blows and not by_me and not hitting:
                 self.look_out = True  # hit by what it cannot see: that is what the look round is for
             if not self.look_out and (by_me or hitting):
