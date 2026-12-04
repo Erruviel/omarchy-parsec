@@ -37,6 +37,7 @@ import shutil
 import base64
 import ctypes
 import ctypes.util
+import faulthandler
 import json
 import multiprocessing
 import mmap
@@ -117,6 +118,7 @@ CHAR_FEET = 141  # px at 1080p below the crosshair: the character's own feet
 KEEPER_LOOK, KEEPER_STEP_RUN = 0.35, 0.2  # s: from KEEPER_STEP on, a look, then a step at him
 KEEPER_HOLD_D = 215  # px: this near, his name lost or numbers showing, it stands and hits; farther the numbers may be a Mimic's and a lost name is no contact (stood 3 s at 270 px and died, 20:09, 21:22)
 KEEPER_HITTING = 0.6  # s since the last number: it is hitting, no step
+STEP_LIFT = 1.2  # s the left button stays up after a step at him: as long as with omarchy-macro, whose next pass pressed it
 KEEPER_STEP_AIM = math.radians(35)  # he is this near the way it faces: a step at him (at 12 it stood 4 s 230-300 px off him while he kept 15-25 degrees aside, 15:43)
 KEEPER_STEP = 300  # px at 1080p: he is within a couple of metres: right in front his legs hide behind the character and his feet read 265-280 px off while it touched him (15:37), so from here on: steps, looks, swings
 KEEPER_SKILL = 550  # px at 1080p: about its 6 m across the picture (some 150 px a metre by the character's height)
@@ -1168,6 +1170,7 @@ MACRO_DIRS = (os.path.expanduser("~/.config/parsec-multi/macros"), os.path.expan
 CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "parsec-multi")
 MACRO_HOLD_MS = 24  # a key or button held down this long when a step says nothing
 MACRO_REPRESS = 0.3  # s a button the macro holds may be seen up before it is pressed again
+MACRO_REFRESH = 3.0  # s a button the macro holds stays down before it is let go of and pressed anew
 MACRO_BUTTONS = {"left": 1, "middle": 2, "right": 3, "side": 8, "back": 8, "extra": 9, "forward": 9}
 MACRO_NAMES = {  # names in a step's key combo -> X keysym names
     "ctrl": "Control_L", "control": "Control_L", "shift": "Shift_L", "alt": "Alt_L", "super": "Super_L",
@@ -1234,7 +1237,9 @@ class MacroPlayer:
         # The guard's too: its buttons up for a run or a step (a held button
         # roots the character), the keys going on as ever.
         self.lifted = False
-        self.up_since: dict[int, float] = {}  # a button it holds, seen up on the server since when
+        self.presses = 0
+        self.up_since: dict[int, float] = {}
+        self.pressed_at: dict[int, float] = {}  # a button it holds, last pressed (anew) when  # a button it holds, seen up on the server since when
         self.held: set[tuple[str, int]] = set()  # ("b", button) / ("k", keycode)
         self.codes: dict[str, int] = {}
         self.mtime = None
@@ -1297,10 +1302,13 @@ class MacroPlayer:
         self.xt.XTestFakeButtonEvent(self.dpy, button, int(down), 0)
         self._flush()
         (self.held.add if down else self.held.discard)(("b", button))
+        if down:
+            self.pressed_at[button] = time.monotonic()
 
     def _key(self, code: int, down: bool) -> None:
         self.xt.XTestFakeKeyEvent(self.dpy, code, int(down), 0)
         self._flush()
+        self.presses += down  # shown in the live file: on and not pressing is a stall to look into
         (self.held.add if down else self.held.discard)(("k", code))
 
     def server_buttons(self) -> int:
@@ -1324,12 +1332,23 @@ class MacroPlayer:
         for button in held:
             if button > 5 or mask & (1 << (7 + button)):
                 self.up_since.pop(button, None)
+                # Held for a while, the game stops taking it as blows: down on
+                # the server, the character stood among the Mimics for 2.5 min;
+                # pressed anew, the spot was clear 9 s later (vm1, 4.12).
+                if now - self.pressed_at.setdefault(button, now) >= MACRO_REFRESH:
+                    self.xt.XTestFakeButtonEvent(self.dpy, button, 0, 0)
+                    self._flush()
+                    time.sleep(0.03)
+                    self.xt.XTestFakeButtonEvent(self.dpy, button, 1, 0)
+                    self._flush()
+                    self.pressed_at[button] = time.monotonic()
                 continue
             since = self.up_since.setdefault(button, now)
             if now - since >= MACRO_REPRESS:
                 self.xt.XTestFakeButtonEvent(self.dpy, button, 1, 0)
                 self._flush()
                 self.up_since.pop(button, None)
+                self.pressed_at[button] = now
 
     def release_all(self) -> None:
         for kind, code in sorted(self.held, reverse=True):
@@ -2160,6 +2179,7 @@ class Follower:
         self.step_until = 0.0  # when the last short step toward him was
         self.chase_from = None
         self.chase_start = self.keeper_seen = 0.0
+        self.land_at = 0.0  # when the macro gets its left button back after a step at the Gamekeeper
         self.reached = None  # distance on the screen when his body stopped the character
         self.want_since = None  # since when no Mimic has been in front
         self.quiet_until = 0.0  # Mimics respawn then
@@ -2201,6 +2221,7 @@ class Follower:
 
     def land_button(self) -> None:
         """The macro has its buttons again: it presses them back itself."""
+        self.land_at = 0.0
         if self.player and self.player.lifted:
             self.player.lift(False)
 
@@ -2613,6 +2634,8 @@ class Follower:
             # guard still knows.
             if self.macro_on or self.returning is not None or self.chasing:
                 self.revive_to = self.chase_from or self.anchor or self.pos
+            if self.paused_macro and self.player:
+                self.player.pause(False)  # off anyway (below); not left paused for the next start
             self.paused_macro = self.chasing = False
             self.save()
             self.stop()
@@ -2665,7 +2688,9 @@ class Follower:
         lost = now - max(self.pos_time, self.macro_since)
         state = {"at": round(now), "doing": doing, "fps": round(self.frames / max(now - self.frames_from, 0.1), 1),
                  "posLost": round(lost) if self.macro_on and not self.dead and lost > 10 else 0,
-                 "spot": self.anchor and list(self.anchor)}
+                 "spot": self.anchor and list(self.anchor),
+                 "player": self.player and {"on": self.player.on, "paused": self.player.paused, "lifted": self.player.lifted,
+                                            "presses": self.player.presses, "name": self.player.name, "since": self.player.since}}
         path = self.state_file[: -len(".json")] + "-live.json"
         try:
             with open(path + ".tmp", "w") as f:
@@ -2831,6 +2856,7 @@ class Follower:
             # Right by it: face him and let the macro hit, a short step now and
             # then if he stands off.
             self.stop()
+            self.land_button()
             if abs(angle) <= FRONT and now >= self.next_turn and now - self.step_until >= 1.5:
                 self.step_until = now
                 self.inp.key(KEY_W, True)
@@ -2848,13 +2874,17 @@ class Follower:
                 self.step_until = now + KEEPER_LOOK
                 return
             if d < KEEPER_HOLD_D and now - self.numbers_at < KEEPER_HITTING:
-                return  # blows landing: it stands by him, the macro at work
+                self.land_button()  # blows landing: it stands by him, the macro at work
+                return
             if now >= self.step_until and abs(angle) <= KEEPER_STEP_AIM:
                 self.free_button()  # the macro's held button roots it: a step would not move it
                 self.inp.key(KEY_W, True)
                 time.sleep(KEEPER_STEP_RUN)
                 self.inp.key(KEY_W, False)
-                self.land_button()
+                # Up a while yet: pressed again at once, the next blow rooted it
+                # and step after step went nowhere, 250 px off him for 10 s
+                # while he shot it dead (main 13:58, vm2 14:29, 4.12).
+                self.land_at = time.time() + STEP_LIFT
                 self.step_until = time.time() + KEEPER_LOOK
             return
         if d > near and ahead and (keeper or not self.out_of_range()):  # he is hunted wherever he stands
@@ -3275,6 +3305,14 @@ class Follower:
             self.load_mobs()
             if on != self.macro_on and self.returning is None:
                 log("follow", macro=on)
+                if on and self.player and (self.player.paused or self.player.lifted):
+                    # Turned on anew: nothing left over from before holds it back.
+                    # Paused by a walk that a death cut short, F7 turned it on and
+                    # it pressed nothing (vm1, 4.12).
+                    log("macro-unstuck", paused=self.player.paused, lifted=self.player.lifted)
+                    self.paused_macro = False
+                    self.land_button()
+                    self.player.pause(False)
                 if on and not self.resumed:
                     self.anchor = None  # the macro starts at the spot
                     self.start_read, self.chased_unplaced = None, False
@@ -3370,6 +3408,8 @@ class Follower:
                 log("keeper-killed", kills=self.kills)
                 self.save()
             self.kill_due = None
+        if self.land_at and now >= self.land_at and self.walking is None:
+            self.land_button()
         if self.keeper_step(rgb, keeper, now) and self.returning is None:
             return
         if self.returning is not None:
@@ -3568,10 +3608,16 @@ def main() -> int:
         def quit_(*_: object) -> None:
             player.close()  # its buttons and keys up
             follower.inp.release()  # never leave W held down
-            sys.exit(0)
+            sys.stdout.flush()
+            # Out at once: Python's own shutdown hung twice with the macro's
+            # thread about, and the guard stayed on beside the next (vm1, 4.12).
+            os._exit(0)
 
         signal.signal(signal.SIGTERM, quit_)
         signal.signal(signal.SIGINT, quit_)
+        # kill -USR1: every thread's stack into the log, for a guard that stalls
+        # (ptrace is not allowed here, so no debugger can look).
+        faulthandler.register(signal.SIGUSR1, file=sys.stdout, all_threads=True)
     last_seen = 0.0
     last_snap = 0.0
     print(json.dumps({"event": "start", "display": display, "size": screen.size(), "snapshots": snaps, "hunt": instance, "mode": mode if instance else None}), flush=True)
