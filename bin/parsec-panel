@@ -509,7 +509,7 @@ stop() {
   if [[ -n $disp ]]; then
     # The wrapper takes Parsec and its Xwayland down with it.
     pkill -f "parsec-nested $n $disp " 2>/dev/null
-    pkill -f "parsec-guard.* $disp\$" 2>/dev/null
+    guard_kill "$disp"
     return
   fi
   for p in $(pgrep -x parsecd); do
@@ -624,7 +624,7 @@ macro_stop() {
     if [[ -n $disp ]]; then
       command -v omarchy-macro >/dev/null && omarchy-macro stop --display "$disp" --label "$n" >/dev/null 2>&1
       # A guard there for the macro alone has nothing left to do.
-      [[ $(guard_mode "$disp") == macro ]] && pkill -f "parsec-guard.* $disp\$"
+      [[ $(guard_mode "$disp") == macro ]] && guard_kill "$disp"
     fi
     return 0
   fi
@@ -643,15 +643,29 @@ macro_stop_all() {
   return 0
 }
 
+# What F7 did, said: silent, a press that went nowhere (focus elsewhere) and one
+# that worked looked the same, and a second press switched it off again.
+toggle_note() {
+  printf '%s macro-toggle %s\n' "$(date +%T.%3N)" "$*" >>"$LOG"
+  if [[ -t 1 ]]; then echo "$*"; else notify-send -a Parsec -t 2500 "Parsec" "$*" 2>/dev/null || true; fi
+}
+
 macro_toggle() {
-  local n state
-  n=$(resolve_name "$1") || exit 1
+  local n state macro e
+  if ! n=$(resolve_name "$1" 2>/dev/null); then
+    toggle_note "F7: okno z fokusem to nie Parsec, kliknij w okno instancji"
+    exit 1
+  fi
   valid_name "$n" || exit 1
+  e=$(entry "$n") || e='{}'
+  macro=$(jq -r '.macro // ""' <<<"$e")
   state=$(status | jq -r --arg n "$n" '.instances[] | select(.name == $n) | .macroState')
   case $state in
-    running|waiting) macro_stop "$n" ;;
-    off) macro_start "$1" ;;
-    *) echo "$n: macro state '$state'" >&2; exit 1 ;;
+    running|waiting) macro_stop "$n"; toggle_note "$n: makro $macro wyłączone" ;;
+    off) if macro_start "$n"; then toggle_note "$n: makro $macro włączone"; else toggle_note "$n: makro $macro się nie włączyło"; exit 1; fi ;;
+    missing) toggle_note "$n: nie ma makra $macro w sekcji Makra"; exit 1 ;;
+    "") toggle_note "$n: brak makra, wybierz je ołówkiem przy instancji"; exit 1 ;;
+    *) toggle_note "$n: stan makra '$state'"; exit 1 ;;
   esac
 }
 
@@ -685,8 +699,7 @@ guard_start() {
   [[ -n $disp ]] || fail "$n is not running in its own X server; the guard needs one"
   if pgrep -f "parsec-guard.* $disp\$" >/dev/null; then
     [[ $(guard_mode "$disp") == "$mode" ]] && return
-    pkill -f "parsec-guard.* $disp\$"
-    sleep 0.3
+    guard_kill "$disp"
   fi
   guard_runner
   mkdir -p "$LOGDIR"
@@ -701,6 +714,19 @@ guard_start() {
     fi
   fi
   setsid -f "${GUARD[@]}" --hunt "$n" --mode "$mode" "$disp" >"$log" 2>&1 </dev/null
+}
+
+# Every guard of a display off, for certain: one whose shutdown hung stayed on
+# beside the next, for hours (vm1, 4.12). Asked first, killed after 2 s.
+guard_kill() { # display
+  pkill -f "parsec-guard.* $1\$" || return 0
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    pgrep -f "parsec-guard.* $1\$" >/dev/null || return 0
+    sleep 0.2
+  done
+  pkill -KILL -f "parsec-guard.* $1\$"
+  return 0
 }
 
 guard_mode() { # display -> spot | level | ""
@@ -719,7 +745,7 @@ guard_stop() {
   valid_name "$n" || exit 1
   disp=$(live_display_of "$n")
   [[ -n $disp ]] || disp=$(display_of "$n")
-  [[ -n $disp ]] && pkill -f "parsec-guard.* $disp\$"
+  [[ -n $disp ]] && guard_kill "$disp"
   return 0
 }
 
