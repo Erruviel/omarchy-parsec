@@ -105,5 +105,8 @@
   "macro.up": "W górę",
   "macro.down": "W dół",
   "macro.drop": "Usuń krok",
-  "live.macro": "gra makro"
+  "live.macro": "gra makro",
+  "action.followTip": "Tryb follow: idzie za nauczonym liderem (F6; naucz go Shift+F6, stojąc obok niego)",
+  "leaders.title": "Liderzy (tryb follow)",
+  "leaders.empty": "Brak lidera. Stań instancją, która ma podążać, obok swojej postaci, kamera na nią, i naciśnij Shift+F6."
 }

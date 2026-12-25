@@ -75,6 +75,8 @@ KEYS=(
   "Insert|Stop the macros of all Parsec instances|parsec-multi macro-stop-all"
   "F8|Toggle Gamekeeper mode of this Parsec instance|parsec-multi guard-toggle active spot"
   "F9|Teach the mob in front of this Parsec instance|parsec-multi mob-teach active"
+  "F6|Toggle follow mode of this Parsec instance|parsec-multi guard-toggle active follow"
+  "SHIFT + F6|Teach the leader beside this Parsec instance (follow mode)|parsec-multi leader-teach active"
   "F10|Toggle level mode of this Parsec instance|parsec-multi guard-toggle active level"
   "Scroll_Lock|Next Parsec window|parsec-multi focus-next"
 )
@@ -100,7 +102,7 @@ keys() {
     if grep -q "^o\.bind(\"$key\".*parsec-multi" "$bind"; then
       continue
     fi
-    ((added == 0)) && cp --backup=numbered "$bind" "$bind.bak" && printf '\n-- omarchy-parsec hotkeys (parsec-setup): F7 macro, F8 Gamekeeper, F9 teach a mob,\n-- F10 level mode, Scroll_Lock (Fn+S on Dell keyboards) next Parsec window.\n' >>"$bind"
+    ((added == 0)) && cp --backup=numbered "$bind" "$bind.bak" && printf '\n-- omarchy-parsec hotkeys (parsec-setup): F7 macro, F8 Gamekeeper, F9 teach a mob,\n-- F10 level mode, F6 follow mode (Shift+F6 teach the leader), Scroll_Lock (Fn+S on Dell keyboards) next Parsec window.\n' >>"$bind"
     printf 'o.bind("%s", "%s", "%s", { dont_inhibit = true, allow_input_capture = true })\n' "$key" "$desc" "$cmd" >>"$bind"
     added=$((added + 1))
     echo "   $key: $cmd"

@@ -40,6 +40,7 @@ set -o pipefail
 
 CONFIG=$HOME/.config/parsec-multi/instances.json
 MOBS=$HOME/.config/parsec-multi/mobs.json  # mobs taught to parsec-guard, shared by all instances
+LEADERS=$HOME/.config/parsec-multi/leaders.json  # characters to follow (follow mode), taught by their names
 MAIN=$HOME/.parsec
 INSTANCES=$HOME/.parsec-instances
 PARSEC=/usr/bin/parsecd
@@ -180,9 +181,10 @@ status() {
   # Displays with a parsec-guard watching them.
   local guards
   # Displays with a parsec-guard watching them, with its mode (spot / level).
-  guards=$(pgrep -af 'parsec-guard.* :[0-9]+$' | awk '{ print $NF, ($0 ~ /--mode level/) ? "level" : ($0 ~ /--mode macro/) ? "macro" : "spot" }' | sort -u | jq -Rsc 'split("\n") | map(select(. != "") | split(" ")) | map({key: .[0], value: .[1]}) | from_entries')
-  local mobs='[]'
+  guards=$(pgrep -af 'parsec-guard.* :[0-9]+$' | awk '{ print $NF, ($0 ~ /--mode level/) ? "level" : ($0 ~ /--mode macro/) ? "macro" : ($0 ~ /--mode follow/) ? "follow" : "spot" }' | sort -u | jq -Rsc 'split("\n") | map(select(. != "") | split(" ")) | map({key: .[0], value: .[1]}) | from_entries')
+  local mobs='[]' leaders='[]'
   [[ -r $MOBS ]] && mobs=$(jq -c 'if type == "array" then map(select(type == "object") | del(.template)) else [] end' "$MOBS" 2>/dev/null || echo '[]')
+  [[ -r $LEADERS ]] && leaders=$(jq -c 'if type == "array" then map(select(type == "object") | del(.template)) else [] end' "$LEADERS" 2>/dev/null || echo '[]')
 
   local out='[]'
   local n
@@ -232,7 +234,7 @@ status() {
           main: ($e.name == "main"),
           display: $disp,
           nested: ($disp != "" and ($w.display // "") == $disp),
-          guard: ($disp != "" and (($guards[$disp] // "") == "spot" or ($guards[$disp] // "") == "level")),
+          guard: ($disp != "" and (($guards[$disp] // "") | IN("spot", "level", "follow"))),
           guardMode: (if $disp != "" then ($guards[$disp] // "") else "" end),
           guardSeen: (if $disp != "" and ($guards[$disp] // "") == "spot" then $seen else "" end),
           range: ($e.range // 15),
@@ -253,10 +255,10 @@ status() {
 
   local upd; upd=$(update_state) || upd='{}'
   jq -nc --argjson i "$out" --arg installed "$([[ -x $PARSEC ]] && echo 1 || echo 0)" \
-    --arg bwrap "$(command -v bwrap >/dev/null && echo 1 || echo 0)" --argjson macros "$macro_names" --argjson mobs "$mobs" \
+    --arg bwrap "$(command -v bwrap >/dev/null && echo 1 || echo 0)" --argjson macros "$macro_names" --argjson mobs "$mobs" --argjson leaders "$leaders" \
     --argjson macroDefs "$macro_defs" \
     --argjson update "$upd" \
-    '{installed: ($installed == "1"), bwrap: ($bwrap == "1"), instances: $i, macros: $macros, macroDefs: $macroDefs, mobs: $mobs, update: $update}'
+    '{installed: ($installed == "1"), bwrap: ($bwrap == "1"), instances: $i, macros: $macros, macroDefs: $macroDefs, mobs: $mobs, leaders: $leaders, update: $update}'
 }
 
 # ------------------------------------------------------------- list editing ---
@@ -686,7 +688,7 @@ guard_runner() {
   fi
 }
 
-valid_mode() { [[ $1 == spot || $1 == level || $1 == macro ]]; }
+valid_mode() { [[ $1 == spot || $1 == level || $1 == macro || $1 == follow ]]; }
 
 # guard-start <name> [spot|level]: spot (default) keeps the character on the
 # Mimics and the Gamekeeper where it stands; level hunts the taught mobs
@@ -694,7 +696,7 @@ valid_mode() { [[ $1 == spot || $1 == level || $1 == macro ]]; }
 guard_start() {
   local n=$1 mode=${2:-spot} disp
   valid_name "$n" || exit 1
-  valid_mode "$mode" || fail "mode must be spot or level"
+  valid_mode "$mode" || fail "mode must be spot, level or follow"
   disp=$(live_display_of "$n")
   [[ -n $disp ]] || fail "$n is not running in its own X server; the guard needs one"
   if pgrep -f "parsec-guard.* $disp\$" >/dev/null; then
@@ -736,6 +738,7 @@ guard_mode() { # display -> spot | level | ""
   case $line in
     *"--mode level"*) echo level ;;
     *"--mode macro"*) echo macro ;;
+    *"--mode follow"*) echo follow ;;
     *) echo spot ;;
   esac
 }
@@ -785,6 +788,39 @@ mob_teach() {
   return $rc
 }
 
+# leader-teach <name>: parsec-guard learns the name over the head of the
+# character the instance's camera is on (stand beside it) into $LEADERS: follow
+# mode (F6) runs after it. leader-remove <id> forgets one.
+leader_teach() {
+  local n disp out rc msg
+  n=$(resolve_name "$1") || exit 1
+  valid_name "$n" || exit 1
+  disp=$(live_display_of "$n")
+  [[ -n $disp ]] || fail "$n is not running in its own X server"
+  guard_runner
+  out=$("${GUARD[@]}" --teach-leader "$n" "$disp"); rc=$?
+  printf '%s\n' "$out"
+  if [[ ! -t 1 ]]; then
+    msg=$(jq -r 'if .event == "taught" then "nauczony lider \(.id), szerokość nicku \(.width)" else "nauka lidera nie wyszła: \(.reason)" end' <<<"$out" 2>/dev/null | tail -n 1)
+    notify-send -a Parsec "Parsec" "$n: ${msg:-nauka lidera nie wyszła}" 2>/dev/null || true
+  fi
+  return $rc
+}
+
+leader_remove() { # id...
+  local id tmp ids
+  (( $# )) || fail "bad leader id"
+  for id in "$@"; do [[ $id =~ ^leader-[0-9]+$ ]] || fail "bad leader id"; done
+  [[ -r $LEADERS ]] || fail "no taught leaders"
+  ids=$(printf '%s\n' "$@" | jq -Rsc 'split("\n") | map(select(. != ""))')
+  tmp=$(mktemp "$(dirname "$LEADERS")/.leaders.XXXXXX") || fail "cannot write $LEADERS"
+  jq --indent 1 --argjson ids "$ids" 'map(select(.id as $i | $ids | index($i) | not))' "$LEADERS" > "$tmp" && mv "$tmp" "$LEADERS"
+  for id in "$@"; do
+    rm -f "$(dirname "$LEADERS")/leaders/$id.png" "$(dirname "$LEADERS")/leaders/$id-frame.png"
+    echo "forgot $id"
+  done
+}
+
 mob_remove() { # id... (the panel forgets a mob taught several times at once)
   local id tmp ids
   (( $# )) || fail "bad mob id"
@@ -832,6 +868,8 @@ case ${1:-status} in
   guard-toggle) guard_toggle "$2" "${3:-spot}" ;;
   mob-teach)    mob_teach "$2" ;;
   mob-remove)   shift; mob_remove "$@" ;;
+  leader-teach) leader_teach "$2" ;;
+  leader-remove) shift; leader_remove "$@" ;;
   macro-save)   macro_save "$2" "$3" ;;
   macro-stop-all) macro_stop_all ;;
   macro-remove) macro_remove "$2" ;;

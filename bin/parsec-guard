@@ -24,7 +24,8 @@ width of its name: 57-60 px at 1080p, the others 29-41. The chat box (item links
 are left out. The guard's own blue ring around the character is a deeper blue
 and the MP bar deeper still, so the hue range keeps them out.
 
-  parsec-guard [--interval S] [--snapshots DIR] [--hunt NAME [--mode spot|level|macro]] DISPLAY
+  parsec-guard [--interval S] [--snapshots DIR] [--hunt NAME [--mode spot|level|macro|follow]] DISPLAY
+  parsec-guard --teach NAME DISPLAY | --teach-leader NAME DISPLAY
   parsec-guard --image FILE.ppm                           test on a screenshot
   parsec-guard --calibrate NAME DISPLAY                   measure a full camera turn, then --home-test (macro off, open ground)
   parsec-guard --home-test NAME DISPLAY                   walk off 2 s and back by the coordinates (macro off)
@@ -85,6 +86,16 @@ HIT_DX, HIT_DIST = 55, 110  # px at 1080p: a Mimic this far at most is in front,
 # the name plate, and how far its name sits from the character's when it is
 # in reach. Shared by all instances.
 MOBS_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "parsec-multi", "mobs.json")
+LEADERS_FILE = os.path.join(os.path.dirname(MOBS_FILE), "leaders.json")  # characters to follow, taught by their names
+WHITE_LIT = 180  # a white name's letters are at least this bright (measured 205-235)
+WHITE_CHROMA = 45  # and about colourless: max - min of the channels at most this
+LEADER_GAIN = 0.3  # part of the way to a leader steered each frame at a run
+LEADER_STEER = math.radians(6)  # a leader this far off the way it runs: steer
+LEADER_SIDE = 0.35  # weight of a leader's name's place to the side in his distance
+FOLLOW_GAP = 35  # px past the taught distance before it walks after the leader again
+FOLLOW_LOOK = 2.5  # s the leader may be out of sight before it looks round for him
+FOLLOW_LOOK_EVERY = 8.0  # s between such looks while he stays lost
+FOLLOW_TELL = 30.0  # s lost before a notification says so
 MOB_HUE_TOL = 8  # degrees of hue either side of the taught name's (14 lets yellow-green grass in)
 MOB_WIDTH_TOL = 0.14  # of the taught width
 MOB_SHAPE_MIN = 0.55  # correlation of the text shape with the taught one
@@ -136,6 +147,8 @@ BAR_NEAR = 500  # px: a mob's HP bar this near is worth turning to
 SCAN_ASYNC = True  # the search for mobs in a process of its own
 SCAN_BYTES = 3840 * 2160 * 3  # the largest picture it takes
 HEAL_AT = 0.6  # of the HP: below this, with a mob in front, the skill on key 3 drains it
+MIMIC_HEAL_AT = 0.35  # on a Mimic only this low: spent on them, the skill was resting when the Gamekeeper came ("Cannot use yet", vm2 17:40, 4.12)
+KEEPER_FRONT_NAME = 80  # px his name stands above the character's own plate: he is before it, whatever his feet read
 SKILL_RETRY = 1.5  # s before trying the skill again when no MP went
 SKILL_REST = 12.0  # s the skill takes to come back
 KEEPER_NAME_FAR = -80  # px at 1080p from the crosshair: his name above this: he stands well ahead (measured: -173 at some 5 m, -122 by the character)
@@ -508,6 +521,41 @@ def stands_out(field: list) -> np.ndarray:
     return field[4]
 
 
+def leader_angle(dx: float, dy: float) -> float:
+    """The turn to a player by his name. Over the character's own name he
+    stands ahead, mostly metres off: there his place across the picture says
+    the angle, as for the Gamekeeper far off. The close-mob reckoning took a
+    leader 340 px aside for 67 degrees, turned past him and back again, and
+    never had him ahead to run (main 25.12)."""
+    if dy < CHAR_DY:
+        return math.atan2(dx, KEEPER_FOCAL)
+    return math.atan2(dx, REF_Y - dy)
+
+
+def leader_dist(dx: float, dy: float) -> float:
+    """How far a player is, in px at 1080p, by his name. The camera shows
+    the horizon: how high the name stands over the character's own says the
+    distance, its place to the side much less. Beside it (2-3 m) at 144 px
+    aside and 58 up, far off (some 15 m) 33 aside and 204 up: by plain
+    distance on the screen 155 and 207, too alike to keep a gap (main 25.12)."""
+    return math.hypot(LEADER_SIDE * dx, CHAR_DY - dy)
+
+
+def white_mask(field: list) -> np.ndarray:
+    """Letters of a white name (a player's, over his head): bright, about
+    colourless, and brighter than what is around them, or every lit cloud
+    and sunny patch of ground would count."""
+    _, _, d, mx, _ = field
+    return (mx >= WHITE_LIT) & (d <= WHITE_CHROMA) & stands_out(field)
+
+
+def name_mask(game: np.ndarray, hue: float | str, field: list) -> tuple[np.ndarray, bool]:
+    """The mask a taught name is looked for in: by its hue, or white."""
+    if hue == "white":
+        return white_mask(field), True
+    return mob_mask(game, hue, field)
+
+
 def hue_mask(rgb: np.ndarray, hue: float, tol: float = MOB_HUE_TOL, field: tuple | None = None) -> np.ndarray:
     sat, hd, d, _, _ = field if field is not None else hue_field(rgb)
     lo, hi = hue - tol, hue + tol
@@ -724,22 +772,25 @@ def detect(rgb: np.ndarray, kind: str = "gamekeeper", mobs: list[dict] | None = 
     gx, gy, gw, gh = game_rect(sw, sh)
     scale = gh / 1080
     game = rgb[gy : gy + gh, gx : gx + gw]
-    if kind == "mob":
+    if kind in ("mob", "leader"):
         plates = []
         field = hue_field(game) if mobs else None
         # Mobs taught with names of one colour (the same mob taught twice, or
         # one kind at several levels) share the mask and the search.
-        groups: dict[int, list[dict]] = {}
+        groups: dict = {}
         for mob in mobs or []:
-            key = next((k for k in groups if abs(k - mob["hue"]) <= 2), None)
+            if mob["hue"] == "white":
+                groups.setdefault("white", []).append(mob)
+                continue
+            key = next((k for k in groups if k != "white" and abs(k - mob["hue"]) <= 2), None)
             groups.setdefault(mob["hue"] if key is None else key, []).append(mob)
         for hue, group in groups.items():
-            mask, strokes = mob_mask(game, hue, field)
+            mask, strokes = name_mask(game, hue, field)
             if int(mask.sum()) > 0.03 * mask.size:
                 continue  # the ground stands out in this colour here: too much to search
             lo = min(m["width"] for m in group) * (1 - MOB_WIDTH_TOL)
             hi = max(m["width"] for m in group) * (1 + MOB_WIDTH_TOL)
-            found = text_plates(game, mask, scale, (lo, hi), min(170, 0.8 * min(m["v90"] for m in group)), dark_ground=False, strict=True, strokes=strokes)
+            found = text_plates(game, mask, scale, (lo, hi), min(170, 0.8 * min(m["v90"] for m in group)), dark_ground=False, strict=hue != "white", strokes=strokes)
             for mob, p in ((m, p) for m in group for p in found):
                 w = mob["width"] * scale
                 if not w * (1 - MOB_WIDTH_TOL) <= p["w"] <= w * (1 + MOB_WIDTH_TOL):
@@ -767,13 +818,15 @@ def detect(rgb: np.ndarray, kind: str = "gamekeeper", mobs: list[dict] | None = 
     return sorted(hits, key=lambda hit: -hit["pixels"])
 
 
-def load_mobs() -> list[dict]:
+def load_mobs(path: str = MOBS_FILE) -> list[dict]:
     try:
-        with open(MOBS_FILE) as f:
+        with open(path) as f:
             raw = json.load(f)
     except (OSError, ValueError):
         return []
     mobs = [dict(m, template=np.array(m["template"], np.float32)) for m in raw if isinstance(m, dict) and "template" in m]
+    if path != MOBS_FILE:
+        return mobs  # leaders: followed at the distance taught, no reach to work out
     # The same name taught more than once, from different distances: it is
     # one mob, to be approached as close as the nearest teaching says.
     for m in mobs:
@@ -796,7 +849,7 @@ def pale_around(game: np.ndarray, p: dict, mask: np.ndarray) -> bool:
     return bool(behind.any()) and float(sat[behind].mean()) <= PALE_GROUND
 
 
-def teach(screen: Screen, instance: str) -> int:
+def teach(screen: Screen, instance: str, leader: bool = False) -> int:
     """Learn the mob the character is looking at: the name plate nearest the
     crosshair, of any colour. The character should stand as close as it
     needs to hit the mob, so that the name's distance on screen can serve as
@@ -811,10 +864,16 @@ def teach(screen: Screen, instance: str) -> int:
     # One colour at a time, as the hunt will look: a name next to something
     # else of a strong colour (a chest) would otherwise merge with it. Names
     # are lit (their core near white); grass of the same colour is dim.
-    for hue in range(0, 360, 4):
-        m, strokes = mob_mask(game, hue, field)
+    def passes():
+        # A player's name is white: no hue to look it up by.
+        if leader:
+            yield "white", *name_mask(game, "white", field)
+        for hue in range(0, 360, 4):
+            yield hue, *mob_mask(game, hue, field)
+
+    for hue, m, strokes in passes():
         # Lit enough: dark red names (aggressive mobs) reach only about 140.
-        for p in text_plates(game, m, scale, (12, 260), TEACH_LIT, dark_ground=False, strict=True, strokes=strokes):
+        for p in text_plates(game, m, scale, (12, 260), TEACH_LIT, dark_ground=False, strict=hue != "white", strokes=strokes):
             fill = float(m[p["y"] : p["y"] + p["h"], p["x"] : p["x"] + p["w"]].mean())
             # A bar (the HP bar over the character) is solid or tall; a name
             # is one line of text, 8-12 px at 1080p.
@@ -844,31 +903,44 @@ def teach(screen: Screen, instance: str) -> int:
                 twin[:] = [math.hypot(dx, dy - CHAR_DY * scale), p, m, hue]
     # A name floats over its mob: a lit patch on the body right under
     # another plate (red or pale markings) is not the name.
-    found = [f for f in found if not any(
-        o is not f and 8 * scale < f[1]["y"] - o[1]["y"] < 90 * scale
-        and abs(o[1]["x"] + o[1]["w"] / 2 - f[1]["x"] - f[1]["w"] / 2) < 40 * scale for o in found)]
+    # A player's name is the other way round: the line right over his head
+    # is the name, a line over that his title, shown only now and then (the
+    # title "Prime Gunner" taught in place of "Erruviel" was never found).
+    if leader:
+        found = [f for f in found if not any(
+            o is not f and 8 * scale < o[1]["y"] - f[1]["y"] < 30 * scale
+            and abs(o[1]["x"] + o[1]["w"] / 2 - f[1]["x"] - f[1]["w"] / 2) < 60 * scale for o in found)]
+    else:
+        found = [f for f in found if not any(
+            o is not f and 8 * scale < f[1]["y"] - o[1]["y"] < 90 * scale
+            and abs(o[1]["x"] + o[1]["w"] / 2 - f[1]["x"] - f[1]["w"] / 2) < 40 * scale for o in found)]
     if not found:
         print(json.dumps({"event": "teach-failed", "reason": "no name plate near the crosshair"}), flush=True)
         return 1
     reason = "no name plate near the crosshair"
 
-    def again(hue: float, p: dict, v90: float) -> dict | None:
+    def again(hue: float | str, p: dict, v90: float) -> dict | None:
         """The plate as the hunt will see it: through the hue mask."""
-        m, strokes = mob_mask(game, hue, field)
-        for q in text_plates(game, m, scale, (12, 260), min(170, 0.8 * v90), dark_ground=False, strict=True, strokes=strokes):
+        m, strokes = name_mask(game, hue, field)
+        for q in text_plates(game, m, scale, (12, 260), min(170, 0.8 * v90), dark_ground=False, strict=hue != "white", strokes=strokes):
             if abs(q["x"] + q["w"] / 2 - p["x"] - p["w"] / 2) < 10 * scale and abs(q["y"] - p["y"]) < 8 * scale:
                 return q
         return None
 
+    # A leader's name is white, or green in a party (the character's own too,
+    # skipped under the crosshair), his title over it white: no colour first,
+    # or the title was taught in a party (main 25.12).
     for d, p, m, pass_hue in sorted(found, key=lambda f: f[0]):
         region = (slice(p["y"], p["y"] + p["h"]), slice(p["x"], p["x"] + p["w"]))
         hue, v90, colour = plate_colour(game[region], m[region])
-        mask, _ = mob_mask(game, hue, field)
+        if pass_hue == "white":
+            hue = "white"
+        mask, _ = name_mask(game, hue, field)
         q = again(hue, p, v90)
         if q is None:
             # The mean hue may pull in a like-coloured hide; the pass found it.
             hue, q = pass_hue, again(pass_hue, p, v90)
-            mask, _ = mob_mask(game, hue, field)
+            mask, _ = name_mask(game, hue, field)
         if q is None:
             reason = "the name's colour is not steady"
             continue
@@ -880,32 +952,39 @@ def teach(screen: Screen, instance: str) -> int:
     width = p["w"] / scale
     grid = (max(6, round(width / 4)), 4)
     template = shape(mask[p["y"] : p["y"] + p["h"], p["x"] : p["x"] + p["w"]], grid)
+    path, kind = (LEADERS_FILE, "leader") if leader else (MOBS_FILE, "mob")
     mobs = []
     try:
-        with open(MOBS_FILE) as f:
+        with open(path) as f:
             mobs = [m for m in json.load(f) if isinstance(m, dict)]
     except (OSError, ValueError):
         pass
-    num = 1 + max((int(m["id"].split("-")[1]) for m in mobs if str(m.get("id", "")).startswith("mob-")), default=0)
-    thumbs = os.path.join(os.path.dirname(MOBS_FILE), "mobs")
+    num = 1 + max((int(m["id"].split("-")[1]) for m in mobs if str(m.get("id", "")).startswith(f"{kind}-")), default=0)
+    thumbs = os.path.join(os.path.dirname(path), f"{kind}s")
     os.makedirs(thumbs, exist_ok=True)
-    thumb = os.path.join(thumbs, f"mob-{num}.png")
+    thumb = os.path.join(thumbs, f"{kind}-{num}.png")
     cx, top = p["x"] + p["w"] // 2, p["y"]
     # The name and the whole mob under it.
     crop = game[max(top - round(20 * scale), 0) : top + round(170 * scale), max(cx - round(110 * scale), 0) : cx + round(110 * scale)]
     write_png(thumb, np.ascontiguousarray(crop))
-    write_png(os.path.join(thumbs, f"mob-{num}-frame.png"), rgb)  # the whole picture, to check the hunt's eyes later
+    write_png(os.path.join(thumbs, f"{kind}-{num}-frame.png"), rgb)  # the whole picture, to check the hunt's eyes later
+    # A leader is followed as close as he stood when taught; a mob is hit from there.
+    if leader:
+        cx, cy = p["x"] + p["w"] / 2 - gw / 2, p["y"] + p["h"] / 2 - gh / 2
+        near = round(max(40.0, min(400.0, 1.15 * leader_dist(cx / scale, cy / scale))))
+    else:
+        near = round(max(60.0, min(NEAR, 1.15 * d / scale)))
     entry = {
-        "id": f"mob-{num}", "hue": round(hue, 1), "colour": colour, "v90": v90,
+        "id": f"{kind}-{num}", "hue": hue if hue == "white" else round(hue, 1), "colour": colour, "v90": v90,
         "width": round(width, 1), "height": round(p["h"] / scale, 1),
-        "near": round(max(60.0, min(NEAR, 1.15 * d / scale))), "grid": list(grid), "template": [round(float(v), 4) for v in template],
+        "near": near, "grid": list(grid), "template": [round(float(v), 4) for v in template],
         "thumb": thumb, "instance": instance, "taught": time.strftime("%Y-%m-%d %H:%M"),
     }
     mobs.append(entry)
-    tmp = MOBS_FILE + ".tmp"
+    tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(mobs, f, indent=1)
-    os.replace(tmp, MOBS_FILE)
+    os.replace(tmp, path)
     print(json.dumps({"event": "taught", **{k: v for k, v in entry.items() if k != "template"}}), flush=True)
     return 0
 
@@ -1060,6 +1139,19 @@ class Input:
             self._flush()
             units -= d
             time.sleep(0.002)
+
+    def glide(self, units: int, seconds: float) -> None:
+        """Relative mouse motion at an even pace, no start or stop: one of a
+        string of small moves, a frame apart, that make one smooth turn."""
+        n = max(1, round(seconds / 0.01))
+        sent = 0
+        for i in range(1, n + 1):
+            d = round(units * i / n) - sent
+            if d:
+                self.xt.XTestFakeRelativeMotionEvent(self.screen.dpy, d, 0, 0)
+                self._flush()
+                sent += d
+            time.sleep(0.01)
 
     def pitch(self, units: int, seconds: float) -> None:
         """Vertical mouse motion, spread like turn(): positive tilts the camera
@@ -1281,6 +1373,11 @@ class MacroPlayer:
 
     def pause(self, paused: bool) -> None:
         self.paused = paused
+
+    def fresh(self) -> None:
+        """The buttons it holds let go of and pressed anew at the next look."""
+        for button in list(self.pressed_at):
+            self.pressed_at[button] = -1e9
 
     def lift(self, lifted: bool) -> None:
         """The guard lets go of the left button itself (on its own connection);
@@ -2149,6 +2246,13 @@ class Follower:
         self.sound = True  # the alarm at death (a button in the panel)
         self.mobs = []  # taught mobs (MOBS_FILE), reread when the file changes
         self.mobs_mtime = -1.0
+        self.leaders: list[dict] = []  # follow mode: the names of the characters to follow
+        self.leaders_mtime = -1.0
+        self.leader_seen = 0.0  # when the leader's name was last on the screen
+        self.leader_told = False  # the notification that he is lost went out
+        self.next_leader_look = 0.0
+        self.next_follow_log = 0.0
+        self.follow_camera = False  # the camera set as for the macro, once
         self.per_px = 1.0  # px at 1080p per screen px
         self.walking = None  # time W went down
         self.walk_from = None  # position there
@@ -2180,6 +2284,8 @@ class Follower:
         self.chase_from = None
         self.chase_start = self.keeper_seen = 0.0
         self.land_at = 0.0  # when the macro gets its left button back after a step at the Gamekeeper
+        self.keeper_name_y = None  # where his name was last seen, from the crosshair
+        self.keeper_contact = False  # right by him in the last frame he was seen
         self.reached = None  # distance on the screen when his body stopped the character
         self.want_since = None  # since when no Mimic has been in front
         self.quiet_until = 0.0  # Mimics respawn then
@@ -2202,6 +2308,8 @@ class Follower:
 
     def stop(self) -> None:
         if self.walking is not None:
+            if self.mode == "follow":
+                log("walk-stop", line=sys._getframe(1).f_lineno, s=round(time.time() - self.walking, 1))
             self.inp.key(KEY_W, False)
             self.walking = None
             self.land_button()  # back to the macro
@@ -2241,6 +2349,17 @@ class Follower:
         self.inp.button(held)
         self.captured_at = time.time()
         log("capture-click", held=held)
+
+    def load_leaders(self) -> None:
+        try:
+            mtime = os.path.getmtime(LEADERS_FILE)
+        except OSError:
+            mtime = 0.0
+        if mtime == self.leaders_mtime:
+            return
+        self.leaders_mtime = mtime
+        self.leaders = load_mobs(LEADERS_FILE)
+        log("leaders", ids=[m["id"] for m in self.leaders])
 
     def load_mobs(self) -> None:
         try:
@@ -2371,6 +2490,8 @@ class Follower:
     def begin_home(self, to: tuple[int, int], why: str, now: float) -> None:
         """Back to a place by the coordinates, the macro off on the way (its
         held button stops the stride), on again there."""
+        if self.mode == "follow":
+            return  # its place is by the leader, wherever he went
         self.stop()
         self.sweep = self.lock = self.arrived = None
         self.home, self.returning = to, now
@@ -2671,6 +2792,8 @@ class Follower:
             doing = "dead"
         elif self.mode == "macro":
             doing = "macro" if self.macro_on else "idle"
+        elif self.mode == "follow":
+            doing = "chase" if self.chasing else "lost" if now - self.leader_seen > FOLLOW_LOOK else "follow" if self.walking is not None else "leader"
         elif not self.macro_on and self.returning is None:
             doing = "idle"
         elif self.returning is not None:
@@ -2804,6 +2927,11 @@ class Follower:
                 angle = math.radians(max(-45.0, min(45.0, dx / KEEPER_MID_PX)))
             elif ahead >= 0:
                 angle = math.atan2(dx, ahead)
+            elif abs(dx) < 120 and self.keeper_name_y is not None and self.keeper_name_y < CHAR_DY - KEEPER_FRONT_NAME:
+                # His feet read under the character's, but his name stands high
+                # over its plate: he is right before it. Taken for "at its
+                # back", it turned 75 degrees away from him and died (vm2 17:40:42).
+                angle = math.atan2(dx, 150)
             elif abs(dx) < 120:
                 angle = math.copysign(math.radians(75), dx or 1)  # between it and the camera: at its back
             else:
@@ -2811,20 +2939,41 @@ class Follower:
                 # him anything from 8 to 20 px: in steps, each looked at, or he
                 # goes from side to side of the picture (it died so at 20:35).
                 angle = math.radians(max(-70.0, min(70.0, dx / KEEPER_NEAR_PX)))
+        elif kind == "leader":
+            angle = leader_angle(dx, dy)
         else:
             angle = math.atan2(dx, REF_Y - dy)
-        if abs(angle) > (KEEPER_AIM if keeper else FRONT) and now >= self.next_turn:
-            if abs(angle) > math.radians(60):
+        if keeper and d < KEEPER_STAND and now - self.numbers_at < 1.0:
+            angle = 0.0  # right by him and the blows land: the aim is right, keep it
+        # After a leader at a run it steers every frame, a small even move of
+        # part of the way: whole turns with a look between went in jerks, turn,
+        # stop, turn (main 25.12). Part only, the picture being a frame or two late.
+        steering = kind == "leader" and self.walking is not None and abs(angle) <= math.radians(100)
+        if steering and abs(angle) > math.radians(2):
+            self.inp.glide(round(LEADER_GAIN * angle * self.upr), 0.05)
+            self.yaw += LEADER_GAIN * angle
+        # After a leader it steers all the way: under the 25 degrees a mob is
+        # hit within it ran on with him 24 degrees aside until he was beside it,
+        # and stopped (main 25.12).
+        if not steering and abs(angle) > (KEEPER_AIM if keeper else LEADER_STEER if kind == "leader" else FRONT) and now >= self.next_turn:
+            # A leader is followed round bends at a run; a mob is not run at sideways.
+            if abs(angle) > math.radians(100 if kind == "leader" else 60):
                 self.stop()  # no running sideways
             seconds = min(0.15, 0.06 + abs(angle) / 6) if keeper else min(0.22, 0.08 + abs(angle) / 6)
             self.turn_seen = (dx, dy) if abs(angle) > math.radians(30) else None
-            self.turn(0.85 * angle, seconds, now)
+            # Turned the full 0.85 at a run, it swung past him from side to side
+            # (340 px right, then 200 left, main 25.12): steer, do not aim.
+            self.turn((0.6 if kind == "leader" and self.walking is not None else 0.85) * angle, seconds, now)
             self.walk_min = 1e9
             if not keeper:
                 self.lock = rotated(dx, dy, 0.85 * angle)
             angle *= 0.15
         if keeper:
             ahead = abs(angle) <= math.radians(35) or now < self.next_turn  # a turn sent lands at once, only the picture is late
+        elif kind == "leader":
+            # Turning as it runs, as a player does: a stop for every turn had it
+            # stand every second or two and fall behind him (main 25.12).
+            ahead = abs(angle) <= math.radians(70)
         else:
             ahead = now >= self.next_turn and abs(angle) <= FRONT + math.radians(15 if self.walking is not None else 0)
         if self.walking is not None:
@@ -2887,7 +3036,7 @@ class Follower:
                 self.land_at = time.time() + STEP_LIFT
                 self.step_until = time.time() + KEEPER_LOOK
             return
-        if d > near and ahead and (keeper or not self.out_of_range()):  # he is hunted wherever he stands
+        if d > near and ahead and (keeper or self.mode == "follow" or not self.out_of_range()):  # he is hunted wherever he stands, the leader followed
             if self.walking is None:
                 # The macro's held button roots a fighting character: W alone
                 # would not move it out of the crowd to him.
@@ -2895,7 +3044,7 @@ class Follower:
                 self.inp.key(KEY_W, True)
                 self.walking, self.walk_from, self.walk_min = now, self.pos, d
                 log("walk", kind=kind, dist=round(d), dx=round(dx), pos=self.pos and list(self.pos))
-            elif now - self.walking > WALK_MAX:
+            elif now - self.walking > WALK_MAX and kind != "leader":
                 self.stop()  # long enough the same way: stop and look
         else:
             self.stop()
@@ -2978,6 +3127,74 @@ class Follower:
         self.chase_shot = now
         log("chase-frame", walking=self.walking is not None, pos=self.pos and list(self.pos), **seen)
 
+    def follow_frame(self, rgb: np.ndarray, keeper: list[dict], now: float) -> None:
+        """Follow mode, one frame: alive, the Gamekeeper first while the macro
+        hits, else after the leader."""
+        if not self.check_alive(rgb, now):
+            return
+        if not self.follow_camera:
+            # The leader's distance is told by where his name stands over the
+            # character's, which holds only for the camera it was taught at: a
+            # flat one puts every name far off on the horizon, right over the
+            # character's, and it stood 15 m short of him (main 25.12).
+            self.follow_camera = True
+            self.recapture()
+            tries, done = self.inp.set_camera()
+            log("camera", tries=tries, done=done)
+            self.next_turn = time.time() + STREAM_LAG
+            return
+        if self.macro_on:
+            self.note_numbers(rgb, now)
+            if self.land_at and now >= self.land_at and self.walking is None:
+                self.land_button()
+            if self.keeper_step(rgb, keeper, now):
+                return
+        self.follow_step(rgb, now)
+
+    def follow_step(self, rgb: np.ndarray, now: float) -> None:
+        """After the leader by the name over his head: farther than he stood
+        when taught, turn to him and run; as near, stop. Out of sight: on a
+        moment the way he went, then a look round, and after a while a word."""
+        if self.leaders_mtime < 0:
+            self.load_leaders()
+        if not self.leaders:
+            self.stop()
+            return
+        hits = detect(rgb, "leader", self.leaders)
+        if not hits:
+            lost = now - self.leader_seen
+            if self.walking is not None and lost > 1.5:
+                self.stop()
+            if self.sweep is not None:
+                self.sweep_step(now)
+                return
+            if lost > FOLLOW_LOOK and now >= self.next_leader_look and now >= self.next_turn:
+                self.next_leader_look = now + FOLLOW_LOOK_EVERY
+                self.start_sweep("leader", now)
+            if lost > FOLLOW_TELL and not self.leader_told and self.leader_seen:
+                self.leader_told = True
+                notify(self.instance, "zgubiłem lidera: nie widzę jego nicku od pół minuty")
+                log("leader-lost", s=round(lost))
+            return
+        hit = max(hits, key=lambda h: h.get("score", 0))
+        if now - self.leader_seen > 3 or self.leader_told:
+            log("leader-seen", dx=hit["dx"], dy=hit["dy"], score=hit.get("score"))
+        self.leader_seen, self.leader_told = now, False
+        self.sweep = None
+        dx, dy = self.where(hit)
+        d, near = leader_dist(dx, dy), float(hit.get("near", 150))
+        if self.walking is None and d < near + FOLLOW_GAP:
+            self.stop()  # by him: no step for every shuffle of his
+            # Him in the middle of the picture, as the player asked: a calm turn
+            # whenever he is off it by more than a little.
+            if abs(leader_angle(dx, dy)) > math.radians(10) and now >= self.next_turn:
+                self.turn(0.6 * leader_angle(dx, dy), 0.3, now)
+            return
+        if now >= self.next_follow_log:
+            self.next_follow_log = now + 1.0
+            log("follow", dx=round(dx), dy=round(dy), dist=round(d), near=round(near), deg=round(math.degrees(leader_angle(dx, dy))), walking=self.walking is not None)
+        self.approach("leader", dx, dy, d, near, now)
+
     def keeper_step(self, rgb: np.ndarray, keeper: list[dict], now: float) -> bool:
         """The Gamekeeper comes first in either mode: five of his shots kill.
         True while he is what the character is busy with."""
@@ -3014,6 +3231,7 @@ class Follower:
             dx = self.where(hit)[0]
             feet = keeper_feet(rgb, hit)
             name_y = self.where(hit)[1]
+            self.keeper_name_y = name_y
             self.keeper_big = feet - name_y >= KEEPER_BIG
             far_off = False
             if name_y < KEEPER_NAME_FAR:
@@ -3042,7 +3260,12 @@ class Follower:
                 # above all: every run this set off took the macro's button
                 # off him (00:12, 00:21: at him within 3 s and dead all the same).
                 self.keeper_d = min(self.keeper_d, KEEPER_STAND - 10)
-            self.chase_frame(rgb, now, dx=round(dx), feet=round(feet), d=round(self.keeper_d))
+            contact = self.keeper_d < KEEPER_STAND
+            if contact and not self.keeper_contact and self.player:
+                self.player.fresh()  # at him: a new press, the game counts it as blows
+            self.keeper_contact = contact
+            self.chase_frame(rgb, now, dx=round(dx), feet=round(feet), name=round(name_y), d=round(self.keeper_d),
+                             blows=round(min(now - self.numbers_at, 99), 1))
             self.approach("gamekeeper", dx, feet, self.keeper_d, KEEPER_REACH, now)
             return True
         if self.chasing:
@@ -3097,7 +3320,7 @@ class Follower:
         by_me = any(abs(math.atan2(self.where(h)[0], REF_Y - self.where(h)[1])) <= MIMIC_FRONT and self.dist(h) <= HIT_DIST for h in mimics)
         hitting = now - self.numbers_at < NUMBERS_HOLD
         under_blows = now - self.hp_fell < HIT_RECENT
-        if by_me and hitting and self.hp_last is not None and 0.01 < self.hp_last < HEAL_AT and now >= self.skill_next:
+        if by_me and hitting and self.hp_last is not None and 0.01 < self.hp_last < MIMIC_HEAL_AT and now >= self.skill_next:
             # The skill drains a mob it hits, so only with one in front.
             self.skill_next = now + SKILL_REST
             self.inp.skill()
@@ -3311,6 +3534,8 @@ class Follower:
             self.range = new_range
             self.sound = state.get("sound") is not False
             self.load_mobs()
+            if self.mode == "follow":
+                self.load_leaders()
             if on != self.macro_on and self.returning is None:
                 log("follow", macro=on)
                 if on and self.player and (self.player.paused or self.player.lifted):
@@ -3355,6 +3580,9 @@ class Follower:
                 if self.mode != "macro":  # the macro alone leaves the character to the player
                     self.try_revive(rgb, now)
                 return
+        if self.mode == "follow":
+            self.follow_frame(rgb, keeper, now)  # with the macro on or off
+            return
         if not self.macro_on and self.returning is None:
             self.stop()
             self.chasing = False
@@ -3562,7 +3790,7 @@ def main() -> int:
     args = []
     while argv:
         a = argv.pop(0)
-        if a in ("--interval", "--snapshots", "--image", "--hunt", "--calibrate", "--home-test", "--teach", "--mode"):
+        if a in ("--interval", "--snapshots", "--image", "--hunt", "--calibrate", "--home-test", "--teach", "--teach-leader", "--mode"):
             opts[a] = argv.pop(0)
         else:
             args.append(a)
@@ -3593,6 +3821,12 @@ def main() -> int:
             log("home-test", result="no coordinates under the minimap")
             return 1
         return home_test(screen, fol, home)
+    if "--teach-leader" in opts:
+        # The camera follow mode sets, so the distance taught is the one it keeps.
+        screen = Screen(display)
+        Input(screen).set_camera()
+        time.sleep(0.5)
+        return teach(screen, opts["--teach-leader"], leader=True)
     if "--teach" in opts:
         return teach(Screen(display), opts["--teach"])
     interval = float(opts.get("--interval", "0.5"))
@@ -3601,8 +3835,8 @@ def main() -> int:
     screen = Screen(display)
     instance = opts.get("--hunt")
     mode = opts.get("--mode", "spot")
-    if mode not in ("spot", "level", "macro"):
-        print("--mode must be spot, level or macro", file=sys.stderr)
+    if mode not in ("spot", "level", "macro", "follow"):
+        print("--mode must be spot, level, macro or follow", file=sys.stderr)
         return 2
     follower = Follower(Input(screen), instance, mode=mode) if instance else None
     if follower:

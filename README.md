@@ -241,6 +241,24 @@ character's own body under the crosshair is skipped; check the thumbnail,
 and Forget and teach again if it shows the wrong thing. Taught mobs are
 shared by all instances.
 
+**Follow** (the walking figure in the panel, `F6`) runs after a character of
+yours by the name over its head; the game has no follow of its own. Teach the
+leader first: put the instance that is to follow beside your character, the
+camera on it, and press `Shift+F6` (`parsec-panel leader-teach <name>`). It
+first sets the camera as follow mode does (all the way out, the macro's
+tilt), then stores the name's colour, width and letter shapes, and how near
+it stood, as the distance to keep, in `~/.config/parsec-multi/leaders.json`
+with a thumbnail in `leaders/`; the panel lists them under Leaders with a
+Forget button (`leader-remove <id>`). A name is white, green in a party, and
+the title over it is skipped: teach once out of a party and once in one to be
+followed in both. Farther than that distance it runs after the leader,
+steering every frame to keep him mid-picture; as near, it stops and turns
+calmly to keep him there. Out of sight it stops after a second and a half,
+looks round after 2.5 s and every 8 s after, and after half a minute a
+notification says the leader is lost. The macro works as everywhere (`F7`:
+the left button is let go of for a run); while it is on, the Gamekeeper comes
+first, and after him it goes back to the leader, not to a spot.
+
 When the character dies (its red HP bar, over the blue MP bar, empty for
 two seconds) the guard plays an alarm sound, stops the macro, logs `dead` and
 saves the picture to `deaths-<name>/`. If the macro was
@@ -309,6 +327,12 @@ o.bind("F10", "Toggle level mode of this Parsec instance",
   "parsec-multi guard-toggle active level", { dont_inhibit = true, allow_input_capture = true })
 o.bind("F9", "Teach the mob in front of this Parsec instance",
   "parsec-multi mob-teach active", { dont_inhibit = true, allow_input_capture = true })
+
+-- Follow mode, and teaching the leader (the character beside it) to follow.
+o.bind("F6", "Toggle follow mode of this Parsec instance",
+  "parsec-multi guard-toggle active follow", { dont_inhibit = true, allow_input_capture = true })
+o.bind("SHIFT + F6", "Teach the leader beside this Parsec instance (follow mode)",
+  "parsec-multi leader-teach active", { dont_inhibit = true, allow_input_capture = true })
 
 -- Stop every instance's macro.
 o.bind("Insert", "Stop the macros of all Parsec instances", "parsec-multi macro-stop-all",

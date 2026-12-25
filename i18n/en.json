@@ -105,5 +105,8 @@
   "macro.up": "Up",
   "macro.down": "Down",
   "macro.drop": "Remove the step",
-  "live.macro": "playing the macro"
+  "live.macro": "playing the macro",
+  "action.followTip": "Follow mode: runs after the taught leader (F6; teach him with Shift+F6 standing beside him)",
+  "leaders.title": "Leaders (follow mode)",
+  "leaders.empty": "No leader yet. Stand beside your character with the instance that is to follow, camera on him, and press Shift+F6."
 }

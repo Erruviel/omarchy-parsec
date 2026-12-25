@@ -150,6 +150,10 @@ Panel {
     runAction(["mob-teach", inst.name], inst.name)
   }
 
+  // Follow mode (F6) runs after these: names over the heads of characters,
+  // taught with Shift+F6 beside them.
+  readonly property var leaders: info.leaders || []
+
   // One row per mob taught several times (seven Snow Gorgons on vm2 were seven
   // rows): same instance, a name of the same colour and width. Forget takes
   // them all.
@@ -172,9 +176,9 @@ Panel {
     return groups
   }
 
-  function removeMob(ids) {
+  function removeMob(ids, action) {
     if (busyName !== "") return
-    runAction(["mob-remove"].concat(ids), ids[0])
+    runAction([action || "mob-remove"].concat(ids), ids[0])
   }
 
   // How far (metres) parsec-guard may run after the Gamekeeper; it reads the
@@ -519,6 +523,43 @@ Panel {
             font.pixelSize: Style.font.caption
           }
 
+          PanelSeparator {
+            visible: root.instances.length > 0
+            foreground: root.barForeground
+          }
+
+          Text {
+            visible: root.instances.length > 0
+            width: parent.width
+            textFormat: Text.PlainText
+            text: strings.t("leaders.title")
+            color: root.barForeground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+          }
+
+          Repeater {
+            model: root.leaders
+            MobRow {
+              required property var modelData
+              width: parent.width
+              mob: modelData
+              ids: [String(modelData.id)]
+              removeAction: "leader-remove"
+            }
+          }
+
+          Text {
+            visible: root.instances.length > 0 && root.leaders.length === 0
+            width: parent.width
+            wrapMode: Text.WordWrap
+            textFormat: Text.PlainText
+            text: strings.t("leaders.empty")
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+
           Text {
             visible: root.instances.length === 0
             width: parent.width
@@ -562,6 +603,7 @@ Panel {
     id: mobRow
     property var mob: ({})
     property var ids: []
+    property string removeAction: "mob-remove"
     readonly property var colour: mob.colour || [200, 200, 200]
 
     implicitHeight: Math.max(thumb.height, facts.implicitHeight, forget.implicitHeight) + Style.space(4)
@@ -635,7 +677,7 @@ Panel {
       enabled: root.busyName === ""
       foreground: root.dim
       fontFamily: root.fontFamily
-      onClicked: root.removeMob(mobRow.ids.length ? mobRow.ids : [String(mobRow.mob.id)])
+      onClicked: root.removeMob(mobRow.ids.length ? mobRow.ids : [String(mobRow.mob.id)], mobRow.removeAction)
     }
   }
 
@@ -864,6 +906,19 @@ Panel {
         foreground: root.barForeground
         fontFamily: root.fontFamily
         onClicked: root.toggleGuard(row.inst, "level")
+      }
+
+      Button {
+        visible: row.running && row.inst.nested === true
+        iconText: "󰖃"
+        tooltipText: strings.t("action.followTip")
+        fontSize: Style.font.caption
+        bordered: true
+        active: row.guardMode === "follow"
+        enabled: !row.rowBusy && root.busyName === ""
+        foreground: root.barForeground
+        fontFamily: root.fontFamily
+        onClicked: root.toggleGuard(row.inst, "follow")
       }
 
       Button {
