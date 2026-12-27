@@ -88,6 +88,11 @@ editor writes it for you. The fields:
 | `macro` | Name of one of the panel's macros, enabling the **Macro** button for the instance. |
 | `display` | `:10`, `:11`, ...: run the instance in its own X server (see below). The editor assigns the next free one when "Own X server" is on. Takes effect on the next launch. |
 
+| `native` | `true`: no Parsec at all, a game running on this desktop (see [Native games](#native-games)). |
+| `exe` | For a native game with its own X server: full path of the Windows program to run, usually the launcher. |
+| `proton` | Steam's name of the Proton to run it with (default `Proton 11.0`). |
+| `win` | For a native game on the desktop: part of its window's class or title, e.g. `client.exe`. Empty: the window on `workspace`. |
+
 Each new instance asks for a Parsec login once; the session is then remembered
 in its own directory. Removing an instance from the list keeps that directory.
 
@@ -130,6 +135,29 @@ manager would otherwise do there:
 
 Visible, a nested instance presents at the same 60 fps as a plain one and
 decodes the stream the same way.
+
+## Native games
+
+An entry with "Native game on Linux" on in the editor stands for a game run
+here, with no Parsec. There are two ways.
+
+**With its own X server** (`native=1 nested=1 exe=/path/Launcher.exe`): the
+plugin runs the game itself, with Steam's Proton (Steam need not be running;
+`Proton 11.0` and `Steam Linux Runtime 4.0` have to be installed in it), in an
+X server like a Parsec instance has. Macros and the guard play in the
+background, whatever has focus, on any workspace. Each entry has a Wine prefix
+of its own in `~/.parsec-instances/<name>`, so a game that allows one client
+per Windows runs once per entry. The launcher asks for a login, and the game
+builds its shaders, once per entry. The game's folder, its settings with it, is
+shared. `bin/parsec-gamewm` is the window manager in there.
+
+**On the desktop** (`native=1 win=client.exe`): the entry only finds the window
+of a game started elsewhere (Steam, Lutris). The desktop has one mouse and
+keyboard, so macros and the guard play only while the game has focus: when it
+loses it, the held keys and buttons are let go of, and pressed again once it is
+back. The guard reads the window itself (`parsec-guard --window PID ...
+:0/NAME`), so it must be an X11 one, as Wine's are by default. When the window
+closes, the guard ends. Without a guard mode on, omarchy-macro plays the macro.
 
 ## Macros
 

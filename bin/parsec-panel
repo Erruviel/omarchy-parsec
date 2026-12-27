@@ -19,7 +19,9 @@
 #                                   the answer is cached for the panel's badge
 #   parsec-panel edit            -> open the instance list in the editor
 #   parsec-panel add key=value...        -> append an instance (name=, label=,
-#                                           workspace=, peer_id=, macro=, nested=1|0)
+#                                           workspace=, peer_id=, macro=, nested=1|0,
+#                                           native=1|0, win=<class/title substring>,
+#                                           exe=<path>, proton=<Steam's name of it>)
 #   parsec-panel set <name> key=value... -> change those fields of an instance
 #   parsec-panel remove <name>           -> drop it from the list (must be stopped)
 #
@@ -36,6 +38,18 @@
 # "main" is the regular Parsec (~/.parsec). Every other name gets its own
 # config dir under ~/.parsec-instances/<name>, bind-mounted over ~/.parsec
 # with bubblewrap so Parsec's single-instance lock does not see the others.
+# "native": true is an entry without Parsec at all: the game runs on Linux
+# itself (Wine, Lutris) and the entry only names its window, by "win" (a
+# class or title substring, e.g. "client.exe") or, with "win" empty, as the
+# window on the entry's workspace. Its macro is pinned to that window
+# (omarchy-macro play --window address:...), so it runs while the window has
+# focus; launch does not apply. The guard watches that window too (it has to be
+# an X11 one, as Wine's are) and plays the macro itself while it is on, again
+# only while the window has focus.
+# "native" with "display" and "exe" (a Windows program, usually the game's
+# launcher) is the way to play in the background: the plugin runs it with
+# Proton in the instance's own X server, with a Wine prefix of its own under
+# ~/.parsec-instances/<name>, and it is an instance like any other.
 set -o pipefail
 
 CONFIG=$HOME/.config/parsec-multi/instances.json
@@ -54,6 +68,8 @@ valid_name() { [[ $1 =~ ^[A-Za-z0-9_-]{1,32}$ ]]; }
 valid_peer() { [[ -z $1 || $1 =~ ^[A-Za-z0-9_-]{1,64}$ ]]; }
 valid_ws()   { [[ -z $1 || $1 =~ ^[0-9]{1,2}$ ]]; }
 valid_disp() { [[ -z $1 || $1 =~ ^:[0-9]{1,3}$ ]]; }
+valid_exe()  { [[ -z $1 || ( ${#1} -le 512 && $1 == /* && $1 != *[[:cntrl:]]* && ${1,,} == *.exe ) ]]; }
+valid_win()  { [[ -z $1 || ( ${#1} -le 64 && $1 =~ ^[[:print:]]+$ ) ]]; }
 
 display_of() { # name -> ":N" or empty
   local d
@@ -75,6 +91,46 @@ entry() { # name -> json object from config (or empty)
 }
 
 base_dir() { [[ $1 == main ]] && echo "$MAIN" || echo "$INSTANCES/$1"; }
+
+# A window on the desktop itself: a native game with an X server of its own is not.
+is_native() { [[ $(jq -r '(.native == true) and ((.display // "") == "")' <<<"$1" 2>/dev/null) == true ]]; } # entry json
+
+# What names an entry's guard on its command line: the display of an instance's
+# own X server, or for a native entry the desktop's with the entry's name.
+native_key() { local d=${DISPLAY:-:0}; echo "${d%%.*}/$1"; }
+guard_key() { # name -> key, only while there is something to watch
+  local e; e=$(entry "$1") || return 1
+  if is_native "$e"; then [[ -n $(native_pid "$e") ]] && native_key "$1"; else live_display_of "$1"; fi
+}
+native_pid() { hyprctl -j clients 2>/dev/null | native_window "$1" | jq -r 'select(.xwayland) | .pid // empty'; }
+
+# Sets GUARD_ARGS to what the guard of this entry needs besides its key.
+guard_args() {
+  local e; e=$(entry "$1") || e='{}'
+  GUARD_ARGS=()
+  if is_native "$e"; then GUARD_ARGS=(--window "$(native_pid "$e")")
+  elif jq -e '.native == true' <<<"$e" >/dev/null; then GUARD_ARGS=(--native 1); fi  # no stream: quicker
+}
+
+native_player() { # address -> is omarchy-macro playing on that window
+  omarchy-macro status 2>/dev/null | jq -e --arg s "${1#0x}" 'any(.playing.players[]?; .slot == $s)' >/dev/null
+}
+
+# The window of a native entry (a game run on Linux itself, without Parsec):
+# by "win" as a class/title substring, case ignored, or with "win" empty the
+# window on the entry's workspace. Xwayland and Parsec windows are never it.
+# Reads hyprctl's clients JSON on stdin; prints the window object (or {}).
+native_window() { # entry-json <<< clients-json
+  local win ws
+  win=$(jq -r '.win // ""' <<<"$1" 2>/dev/null); valid_win "$win" || win=""
+  ws=$(jq -r '.workspace // -1' <<<"$1" 2>/dev/null); [[ $ws =~ ^[0-9]+$ ]] || ws=-1
+  jq -c --arg w "$win" --argjson ws "$ws" '
+    ($w | ascii_downcase) as $wl |
+    [.[] | select((.class // "") != "parsecd" and (.class // "") != "org.freedesktop.Xwayland")
+         | select(if $wl != "" then ((((.class // "") | ascii_downcase) | contains($wl))
+                                     or (((.title // "") | ascii_downcase) | contains($wl)))
+                  else ((.workspace.id // .ws) // -2) == $ws end)][0] // {}' 2>/dev/null || echo '{}'
+}
 
 # Which instance a parsecd pid belongs to: the bind mount over ~/.parsec in
 # its mount namespace names the source dir; no mount means the regular one.
@@ -160,11 +216,13 @@ status() {
     pid_of[$(instance_of_pid "$p")]=$p
   done
 
-  # Windows: pid -> address/workspace/title
-  local wins='[]'
+  # Windows: pid -> address/workspace/title. One hyprctl call; native entries
+  # pick their window from the same list.
+  local clients wins='[]'
+  clients=$(hyprctl -j clients 2>/dev/null | jq -c '[.[] | {class: (.class // ""), title: (.title // ""), pid, address, ws: .workspace.id}]' 2>/dev/null || echo '[]')
   # A nested instance shows up as its Xwayland window ("Xwayland on :N"),
   # matched by display rather than by pid.
-  wins=$(hyprctl -j clients 2>/dev/null | jq -c '[.[] | select(.class == "parsecd" or (.class == "org.freedesktop.Xwayland" and (.title | test("^Xwayland on :[0-9]+")))) | {pid, address, ws: .workspace.id, title, display: (if .class == "parsecd" then "" else (.title | capture("^Xwayland on (?<d>:[0-9]+)").d) end)}]' 2>/dev/null || echo '[]')
+  wins=$(jq -c '[.[] | select(.class == "parsecd" or (.class == "org.freedesktop.Xwayland" and (.title | test("^Xwayland on :[0-9]+")))) | {pid, address, ws, title, display: (if .class == "parsecd" then "" else (.title | capture("^Xwayland on (?<d>:[0-9]+)").d) end)}]' <<<"$clients" 2>/dev/null || echo '[]')
 
   # Macro players, one read for all instances: slot is the window address
   # without its 0x prefix.
@@ -181,7 +239,7 @@ status() {
   # Displays with a parsec-guard watching them.
   local guards
   # Displays with a parsec-guard watching them, with its mode (spot / level).
-  guards=$(pgrep -af 'parsec-guard.* :[0-9]+$' | awk '{ print $NF, ($0 ~ /--mode level/) ? "level" : ($0 ~ /--mode macro/) ? "macro" : ($0 ~ /--mode follow/) ? "follow" : "spot" }' | sort -u | jq -Rsc 'split("\n") | map(select(. != "") | split(" ")) | map({key: .[0], value: .[1]}) | from_entries')
+  guards=$(pgrep -af 'parsec-guard.* :[0-9]+(/[A-Za-z0-9_-]+)?$' | awk '{ print $NF, ($0 ~ /--mode level/) ? "level" : ($0 ~ /--mode macro/) ? "macro" : ($0 ~ /--mode follow/) ? "follow" : "spot" }' | sort -u | jq -Rsc 'split("\n") | map(select(. != "") | split(" ")) | map({key: .[0], value: .[1]}) | from_entries')
   local mobs='[]' leaders='[]'
   [[ -r $MOBS ]] && mobs=$(jq -c 'if type == "array" then map(select(type == "object") | del(.template)) else [] end' "$MOBS" 2>/dev/null || echo '[]')
   [[ -r $LEADERS ]] && leaders=$(jq -c 'if type == "array" then map(select(type == "object") | del(.template)) else [] end' "$LEADERS" 2>/dev/null || echo '[]')
@@ -196,28 +254,38 @@ status() {
     pid=${pid_of[$n]:-}
     read -r conn host < <(conn_state "$base")
     [[ -z $pid ]] && { conn=0; host=""; }
-    local macro macro_known=0 disp
+    local macro macro_known=0 disp gkey nat=0 natwin='{}'
     disp=$(jq -r '.display // ""' <<<"$e"); valid_disp "$disp" || disp=""
+    if is_native "$e"; then
+      nat=1 disp=""
+      natwin=$(native_window "$e" <<<"$clients")
+      gkey=$(native_key "$n")
+    else
+      gkey=$disp
+    fi
     macro=$(jq -r '.macro // ""' <<<"$e")
     [[ $macro =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || macro=""
     [[ -n $macro ]] && macro_path "$macro" >/dev/null && macro_known=1
     local mctl=false
-    [[ -n $disp ]] && macro_on "$n" && mctl=true
+    [[ -n $gkey ]] && macro_on "$n" && mctl=true
     local seen=""
-    [[ -n $disp ]] && seen=$(grep -o '"event": "seen", "time": "[0-9:]*"' "$LOGDIR/guard-$n.log" 2>/dev/null | tail -n 1 | grep -o '[0-9:]*"$' | tr -d '"')
+    [[ -n $gkey ]] && seen=$(grep -o '"event": "seen", "time": "[0-9:]*"' "$LOGDIR/guard-$n.log" 2>/dev/null | tail -n 1 | grep -o '[0-9:]*"$' | tr -d '"')
     local stats live=null
     stats=$(jq -c '{kills: (.kills // 0), deaths: (.deaths // []), causes: (.causes // []), spot: (.spot // null)}' "$LOGDIR/guard-$n.json" 2>/dev/null) || stats=""
     [[ -n $stats ]] || stats='{"kills":0,"deaths":[],"causes":[],"spot":null}'
     # What its guard is doing, written every second: older than 5 s is stale.
-    if [[ -n $disp && -r $LOGDIR/guard-$n-live.json ]] && (( $(date +%s) - $(stat -c %Y "$LOGDIR/guard-$n-live.json") <= 5 )); then
+    if [[ -n $gkey && -r $LOGDIR/guard-$n-live.json ]] && (( $(date +%s) - $(stat -c %Y "$LOGDIR/guard-$n-live.json") <= 5 )); then
       live=$(jq -c . "$LOGDIR/guard-$n-live.json" 2>/dev/null) || live=null
     fi
     out=$(jq -c --argjson e "$e" --arg pid "$pid" --argjson conn "$conn" --arg host "$host" \
+      --arg nat "$nat" --arg gkey "$gkey" --argjson natwin "$natwin" \
       --argjson guards "$guards" --arg seen "$seen" --argjson stats "$stats" --argjson live "${live:-null}" \
       --argjson wins "$wins" --arg loggedin "$([[ -s $base/user.bin ]] && echo 1 || echo 0)" \
       --argjson players "$players" --arg macro "$macro" --arg macro_known "$macro_known" --arg disp "$disp" --arg mctl "$mctl" '
       . + [ ($wins | map(select(.display == "" and (.pid | tostring) == $pid))[0] // {}) as $plain |
-        (if $disp != "" then ($wins | map(select(.display == $disp))[0] // $plain) else $plain end) as $w |
+        (if $nat == "1" then $natwin
+         elif $disp != "" then ($wins | map(select(.display == $disp))[0] // $plain)
+         else $plain end) as $w |
         (if $disp != "" and ($w.display // "") == $disp then ("x" + ($disp | ltrimstr(":")))
          else (($w.address // "") | ascii_downcase | ltrimstr("0x")) end) as $slot |
         ($players | map(select(.slot == $slot and $slot != ""))[0] // null) as $pl |
@@ -225,27 +293,30 @@ status() {
           macro: $macro,
           macroState: (if $macro == "" then ""
                        elif $macro_known != "1" then "missing"
-                       elif $disp != "" and $mctl == "true" and ($guards[$disp] // "") != "" then "running"
+                       elif $mctl == "true" and ($guards[$gkey] // "") != "" then "running"
                        elif $pl == null then "off"
                        elif $pl.paused then "waiting" else "running" end),
           label: ($e.label // $e.name),
           workspace: ($e.workspace // null),
           peer_id: ($e.peer_id // ""),
           main: ($e.name == "main"),
+          native: ($e.native == true),
+          exe: ($e.exe // ""),
+          win: ($e.win // ""),
           display: $disp,
           nested: ($disp != "" and ($w.display // "") == $disp),
-          guard: ($disp != "" and (($guards[$disp] // "") | IN("spot", "level", "follow"))),
-          guardMode: (if $disp != "" then ($guards[$disp] // "") else "" end),
-          guardSeen: (if $disp != "" and ($guards[$disp] // "") == "spot" then $seen else "" end),
+          guard: (($guards[$gkey] // "") | IN("spot", "level", "follow")),
+          guardMode: ($guards[$gkey] // ""),
+          guardSeen: (if ($guards[$gkey] // "") == "spot" then $seen else "" end),
           range: ($e.range // 15),
           sound: ($e.sound != false),
           kills: $stats.kills,
           deaths: $stats.deaths,
           causes: $stats.causes,
           spot: $stats.spot,
-          live: (if $disp != "" and ($guards[$disp] // "") != "" then $live else null end),
+          live: (if ($guards[$gkey] // "") != "" then $live else null end),
           loggedIn: ($loggedin == "1"),
-          running: ($pid != ""),
+          running: ($pid != "" or ($e.native == true and ($w.address // "") != "")),
           pid: ($pid | if . == "" then null else tonumber end),
           connected: ($conn == 1),
           host: $host,
@@ -298,6 +369,10 @@ patch_from_args() {
       peer_id)   valid_peer "$val" || fail "bad peer id" ;;
       macro)     [[ -z $val || $val =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "bad macro name" ;;
       nested)    [[ $val == 0 || $val == 1 ]] || fail "nested must be 0 or 1" ;;
+      native)    [[ $val == 0 || $val == 1 ]] || fail "native must be 0 or 1" ;;
+      exe)       valid_exe "$val" || fail "exe must be the full path of a Windows program (.exe)" ;;
+      proton)    [[ -z $val || $val =~ ^[A-Za-z0-9][A-Za-z0-9._\ ()-]{0,63}$ ]] || fail "bad Proton name" ;;
+      win)       valid_win "$val" || fail "bad window match (up to 64 printable characters)" ;;
       range)     [[ $val =~ ^[0-9]{1,2}$ ]] || fail "range must be 0-99 (metres)" ;;
       sound)     [[ $val == 0 || $val == 1 ]] || fail "sound must be 0 or 1" ;;
       *) fail "unknown field '$key'" ;;
@@ -310,11 +385,13 @@ patch_from_args() {
 # Applies a patch to one entry object: typed fields, display handled from nested.
 apply_patch() { # entry patch display-for-nested -> entry
   jq -c --argjson p "$2" --arg disp "$3" '
-    . + ($p | with_entries(select(.key != "nested")))
+    . + ($p | with_entries(select(.key | IN("nested", "native") | not)))
     | (if ($p.workspace // null) != null then .workspace = (if $p.workspace == "" then null else ($p.workspace | tonumber) end) else . end)
     | (if ($p.range // null) != null then .range = ($p.range | tonumber) else . end)
     | (if ($p.sound // null) != null then .sound = ($p.sound == "1") else . end)
     | (if ($p.nested // null) != null then (if $p.nested == "1" then .display = $disp else del(.display) end) else . end)
+    | (if ($p.native // null) != null then (if $p.native == "1" then .native = true else del(.native) end) else . end)
+    | with_entries(select((.key | IN("win", "exe", "proton") | not) or .value != ""))
     | with_entries(select(.value != null))' <<<"$1"
 }
 
@@ -350,7 +427,11 @@ remove_instance() {
   [[ $n == main ]] && fail "'main' is the regular Parsec and stays"
   local cfg; cfg=$(load_cfg)
   jq -e --arg n "$n" 'any(.name == $n)' <<<"$cfg" >/dev/null || fail "no instance '$n'"
-  [[ -n $(window_address "$n") ]] && fail "'$n' is running; stop it first"
+  # A native entry only names a window the plugin does not own: the game may
+  # stay up, only the entry goes.
+  if ! is_native "$(jq -c --arg n "$n" 'map(select(.name == $n))[0] // {}' <<<"$cfg")"; then
+    [[ -n $(window_address "$n") ]] && fail "'$n' is running; stop it first"
+  fi
   save_cfg "$(jq -c --arg n "$n" 'map(select(.name != $n))' <<<"$cfg")"
   echo "removed $n (its files in $INSTANCES/$n are kept)"
 }
@@ -360,6 +441,16 @@ launch() {
   valid_name "$n" || { echo "bad name" >&2; exit 1; }
   local e ws peer base cmd rule=""
   e=$(entry "$n") || e='{}'
+  # A native entry has nothing to launch: the game is run from Lutris or a
+  # terminal; the button only jumps to its window (or workspace).
+  if is_native "$e"; then
+    focus "$n"
+    return
+  fi
+  if [[ $(jq -r '.native // false' <<<"$e") == true && -z $(jq -r '.exe // ""' <<<"$e") ]]; then
+    fail "$n: podaj plik .exe gry (ołówek przy instancji)"
+  fi
+  [[ -n $(live_display_of "$n") ]] && { focus "$n"; return; }
   ws=$(jq -r '.workspace // empty' <<<"$e"); peer=$(jq -r '.peer_id // empty' <<<"$e")
   valid_ws "$ws" || ws=""
   valid_peer "$peer" || peer=""
@@ -418,6 +509,8 @@ parsec_windows() {
     local d; d=$(jq -r --arg n "$n" 'map(select(.name == $n))[0].display // ""' <<<"$cfg")
     valid_disp "$d" && [[ -n $d ]] && name_of_disp[$d]=$n
   done
+  local clients
+  clients=$(hyprctl -j clients 2>/dev/null) || clients='[]'
   local -A nested_of
   while read -r pid addr focused disp; do
     [[ $focused == 0 ]] && active=$addr
@@ -427,8 +520,16 @@ parsec_windows() {
     fi
     [[ $pid =~ ^[0-9]+$ ]] || continue
     addr_of[$(instance_of_pid "$pid")]=$addr
-  done < <(hyprctl -j clients 2>/dev/null | jq -r '.[] | select(.class == "parsecd" or .focusHistoryID == 0 or (.class == "org.freedesktop.Xwayland" and (.title | test("^Xwayland on :[0-9]+")))) | "\(if .class == "parsecd" then .pid else "-" end) \(.address) \(.focusHistoryID) \(if .class == "org.freedesktop.Xwayland" then (.title | capture("^Xwayland on (?<d>:[0-9]+)").d) else "-" end)"')
+  done < <(jq -r '.[] | select(.class == "parsecd" or .focusHistoryID == 0 or (.class == "org.freedesktop.Xwayland" and (.title | test("^Xwayland on :[0-9]+")))) | "\(if .class == "parsecd" then .pid else "-" end) \(.address) \(.focusHistoryID) \(if .class == "org.freedesktop.Xwayland" then (.title | capture("^Xwayland on (?<d>:[0-9]+)").d) else "-" end)"' <<<"$clients")
   for n in "${!nested_of[@]}"; do addr_of[$n]=${nested_of[$n]}; done
+  # Native entries: a game window of its own, no Parsec. The focused window of
+  # any class is read above, so F7 ("active") finds these too.
+  local nent naddr
+  while IFS= read -r nent; do
+    n=$(jq -r '.name // ""' <<<"$nent"); valid_name "$n" || continue
+    naddr=$(native_window "$nent" <<<"$clients" | jq -r '.address // ""')
+    [[ $naddr =~ ^0x[0-9a-f]+$ ]] && addr_of[$n]=$naddr
+  done < <(jq -c '.[] | select(.native == true and (.display // "") == "")' <<<"$cfg" 2>/dev/null)
   echo "@focused $active"
   for n in $order; do
     [[ -n ${addr_of[$n]:-} ]] && { echo "$n ${addr_of[$n]}"; unset "addr_of[$n]"; }
@@ -507,6 +608,8 @@ stop() {
   local n=$1 p
   valid_name "$n" || exit 1
   macro_stop "$n" >/dev/null 2>&1 || true
+  # The game itself is not the plugin's to close.
+  if is_native "$(entry "$n")"; then guard_stop "$n"; return; fi
   local disp; disp=$(live_display_of "$n")
   if [[ -n $disp ]]; then
     # The wrapper takes Parsec and its Xwayland down with it.
@@ -612,6 +715,11 @@ macro_start() {
   fi
   addr=$(window_address "$n")
   [[ $addr =~ ^0x[0-9a-f]+$ ]] || { echo "$n has no window" >&2; exit 1; }
+  # A guard on a native game plays the macro itself.
+  if is_native "$e" && [[ -n $(guard_mode "$(native_key "$n")") ]]; then
+    macro_set "$n" true "$macro"
+    return 0
+  fi
   setsid -f omarchy-macro play "$macro" --window "address:$addr" --label "$n" >/dev/null 2>&1 </dev/null
 }
 
@@ -630,6 +738,8 @@ macro_stop() {
     fi
     return 0
   fi
+  e=$(entry "$n") || e='{}'
+  is_native "$e" && macro_set "$n" false "$(jq -r '.macro // ""' <<<"$e")"
   addr=$(window_address "$n")
   [[ $addr =~ ^0x[0-9a-f]+$ ]] || exit 1
   omarchy-macro stop --window "address:$addr" --label "$n" >/dev/null 2>&1
@@ -697,14 +807,23 @@ guard_start() {
   local n=$1 mode=${2:-spot} disp
   valid_name "$n" || exit 1
   valid_mode "$mode" || fail "mode must be spot, level or follow"
-  disp=$(live_display_of "$n")
-  [[ -n $disp ]] || fail "$n is not running in its own X server; the guard needs one"
+  disp=$(guard_key "$n")
+  [[ -n $disp ]] || fail "$n: no X server of its own and no game window (X11) to watch"
   if pgrep -f "parsec-guard.* $disp\$" >/dev/null; then
     [[ $(guard_mode "$disp") == "$mode" ]] && return
     guard_kill "$disp"
   fi
   guard_runner
+  guard_args "$n"
   mkdir -p "$LOGDIR"
+  # A macro omarchy-macro is playing on a native game goes on in the guard.
+  if [[ $disp == */* ]]; then
+    local addr; addr=$(window_address "$n")
+    if native_player "$addr"; then
+      omarchy-macro stop --window "address:$addr" --label "$n" >/dev/null 2>&1
+      macro_set "$n" true "$(entry "$n" | jq -r '.macro // ""')"
+    fi
+  fi
   # The last run's log goes on the end of a history, not away: what a guard
   # did before a restart was lost every time (vm1 and vm2 not walking back).
   local log=$LOGDIR/guard-$n.log hist=$LOGDIR/guard-$n-history.log
@@ -715,7 +834,7 @@ guard_start() {
       tail -n 200000 "$hist" >"$hist.tmp" && mv "$hist.tmp" "$hist"
     fi
   fi
-  setsid -f "${GUARD[@]}" --hunt "$n" --mode "$mode" "$disp" >"$log" 2>&1 </dev/null
+  setsid -f "${GUARD[@]}" "${GUARD_ARGS[@]}" --hunt "$n" --mode "$mode" "$disp" >"$log" 2>&1 </dev/null
 }
 
 # Every guard of a display off, for certain: one whose shutdown hung stayed on
@@ -746,8 +865,7 @@ guard_mode() { # display -> spot | level | ""
 guard_stop() {
   local n=$1 disp
   valid_name "$n" || exit 1
-  disp=$(live_display_of "$n")
-  [[ -n $disp ]] || disp=$(display_of "$n")
+  if is_native "$(entry "$n")"; then disp=$(native_key "$n"); else disp=$(display_of "$n"); fi
   [[ -n $disp ]] && guard_kill "$disp"
   return 0
 }
@@ -757,7 +875,25 @@ guard_toggle() {
   n=$(resolve_name "$1") || exit 1
   valid_name "$n" || exit 1
   valid_mode "$mode" || fail "mode must be spot or level"
-  disp=$(live_display_of "$n")
+  disp=$(guard_key "$n")
+  if [[ $disp == */* ]]; then
+    local label=Gamekeeper
+    [[ $mode == level ]] && label=moby
+    [[ $mode == follow ]] && label=follow
+    if [[ $(guard_mode "$disp") == "$mode" ]]; then
+      guard_stop "$n"
+      # The macro plays on, back in omarchy-macro.
+      if macro_on "$n"; then macro_set "$n" false ""; macro_start "$n"; fi
+      toggle_note "$n: tryb $label wyłączony"
+    else
+      guard_start "$n" "$mode"
+      sleep 0.7
+      [[ -n $(guard_mode "$disp") ]] || fail "$n: strażnik się nie włączył, zobacz $LOGDIR/guard-$n.log"
+      if macro_on "$n"; then toggle_note "$n: tryb $label włączony"
+      else toggle_note "$n: tryb $label włączony, F7 włącza makro"; fi
+    fi
+    return 0
+  fi
   if [[ -n $disp && $(guard_mode "$disp") == "$mode" ]]; then
     # Off for the hunting; a macro that is on plays on, in a guard of its own.
     if macro_on "$n"; then guard_start "$n" macro; else guard_stop "$n"; fi
@@ -773,11 +909,12 @@ mob_teach() {
   local n disp
   n=$(resolve_name "$1") || exit 1
   valid_name "$n" || exit 1
-  disp=$(live_display_of "$n")
-  [[ -n $disp ]] || fail "$n is not running in its own X server"
+  disp=$(guard_key "$n")
+  [[ -n $disp ]] || fail "$n: no X server of its own and no game window (X11) to watch"
   guard_runner
+  guard_args "$n"
   local out rc
-  out=$("${GUARD[@]}" --teach "$n" "$disp"); rc=$?
+  out=$("${GUARD[@]}" "${GUARD_ARGS[@]}" --teach "$n" "$disp"); rc=$?
   printf '%s\n' "$out"
   # From a hotkey there is no terminal: say what came of it.
   if [[ ! -t 1 ]]; then
@@ -795,10 +932,11 @@ leader_teach() {
   local n disp out rc msg
   n=$(resolve_name "$1") || exit 1
   valid_name "$n" || exit 1
-  disp=$(live_display_of "$n")
-  [[ -n $disp ]] || fail "$n is not running in its own X server"
+  disp=$(guard_key "$n")
+  [[ -n $disp ]] || fail "$n: no X server of its own and no game window (X11) to watch"
   guard_runner
-  out=$("${GUARD[@]}" --teach-leader "$n" "$disp"); rc=$?
+  guard_args "$n"
+  out=$("${GUARD[@]}" "${GUARD_ARGS[@]}" --teach-leader "$n" "$disp"); rc=$?
   printf '%s\n' "$out"
   if [[ ! -t 1 ]]; then
     msg=$(jq -r 'if .event == "taught" then "nauczony lider \(.id), szerokość nicku \(.width)" else "nauka lidera nie wyszła: \(.reason)" end' <<<"$out" 2>/dev/null | tail -n 1)

@@ -26,6 +26,7 @@ and the MP bar deeper still, so the hue range keeps them out.
 
   parsec-guard [--interval S] [--snapshots DIR] [--hunt NAME [--mode spot|level|macro|follow]] DISPLAY
   parsec-guard --teach NAME DISPLAY | --teach-leader NAME DISPLAY
+  parsec-guard --window PID ... :0/NAME                   a game's own window on the desktop, no server of its own: plays only while it has focus
   parsec-guard --image FILE.ppm                           test on a screenshot
   parsec-guard --calibrate NAME DISPLAY                   measure a full camera turn, then --home-test (macro off, open ground)
   parsec-guard --home-test NAME DISPLAY                   walk off 2 s and back by the coordinates (macro off)
@@ -73,7 +74,7 @@ EXCLUDE = (
 CELL = 6  # px per clustering cell at 1080p
 BACKGROUND_MAX = 110  # mean brightness around a name in the game world
 NAME_WIDTH = (50, 68)  # "Gamekeeper", px at 1080p (measured 57-60 before the game's new UI)
-MIMIC_WIDTH = (20, 28)  # "Mimic", px at 1080p (measured 23-25)
+MIMIC_WIDTH = (20, 33)  # "Mimic", px at 1080p (measured 23-25, since December 2026 29-31, through Parsec and here alike)
 
 # Following, measured on vm1 and main (1512x910 windows).
 KEY_W = 25  # X keycode of W: evdev 17, + 8
@@ -145,6 +146,7 @@ SKILL_CHECK = 0.9  # s after it for the MP bar to show the cost (the stream lags
 BAR_LOWEST = 0  # px below the crosshair: mobs' bars stand above it, what is lower is the HUD
 BAR_NEAR = 500  # px: a mob's HP bar this near is worth turning to
 SCAN_ASYNC = True  # the search for mobs in a process of its own
+SCAN_EVERY = 0.05  # s between two pictures for one of the searches: no core kept busy for nothing
 SCAN_BYTES = 3840 * 2160 * 3  # the largest picture it takes
 HEAL_AT = 0.6  # of the HP: below this, with a mob in front, the skill on key 3 drains it
 MIMIC_HEAL_AT = 0.35  # on a Mimic only this low: spent on them, the skill was resting when the Gamekeeper came ("Cannot use yet", vm2 17:40, 4.12)
@@ -211,6 +213,9 @@ COORD_STILL_MIN = 0.72  # at 0.6-0.64 a misread repeats as steadily as a right o
 COORD_ALONE_MIN = 0.78  # fit of a plain reading (still 0.84+, nothing else over 0.7)
 COORD_BOXES = ((0.86, 0.08, 1.0, 0.26), (0.2, 0.6, 0.5, 0.95), (0.0, 0.0, 1.0, 1.0))  # game-picture fractions searched for the "x, y" line: the corner, by the HP bars, then anywhere (the minimap can be dragged)
 STREAM_LAG = 0.25  # s for a turn sent to show in the picture (measured 0.15 at 30 frames a second; 0.6 and more only at the 1 fps of a window not rendered)
+# A game run here has no stream to wait for (--native, --window): these instead.
+# It draws 15 pictures a second in the background, so a turn shows within 0.15 s.
+NATIVE_TIMES = {"STREAM_LAG": 0.15, "SHOT_PAUSE": 0.15, "MIMIC_REACT": 0.12, "MIMIC_CLOSE_REST": 0.7, "MIMIC_HOLD": 0.5, "TURN_REST": 0.25, "HP_EVERY": 0.1}
 HOME_OK = 1.5  # units from home that count as back: the very spot, or the next whole coordinate, also aslant
 HOME_CLOSE = 3.0  # units from home where a step that shows no change ends the walk: there, not blocked; and no walk back starts nearer (at 1.5 it walked, "got there" at 2.2 and walked again every 3 s, vm1 14.11)
 HOME_NEAR = 16.0  # units from home from where it goes in short steps
@@ -242,7 +247,14 @@ DIGITS_L = np.array([[-0.122, -0.091, -0.035, -0.069, -0.114, -0.119, -0.12, -0.
 DIGITS_L = np.vstack([DIGITS_L, np.array([-0.148, -0.101, -0.056, -0.084, -0.130, -0.099, -0.025, -0.148, -0.101, -0.056, -0.084, -0.130, -0.099, -0.025, 0.055, 0.210, 0.196, 0.023, -0.042, 0.073, 0.197, 0.078, 0.209, 0.194, 0.028, -0.086, -0.014, 0.051, -0.075, 0.066, 0.143, 0.018, -0.123, -0.082, 0.004, -0.112, 0.034, 0.133, 0.020, -0.132, -0.126, 0.041, -0.112, 0.028, 0.130, 0.023, -0.107, 0.005, 0.178, -0.117, 0.019, 0.120, 0.016, -0.051, 0.136, 0.159, -0.115, 0.023, 0.122, 0.039, 0.014, 0.160, 0.141, -0.110, 0.024, 0.124, 0.058, 0.024, 0.141, 0.278, -0.164, -0.154, -0.147, -0.152, -0.156, -0.145, -0.130], dtype=DIGITS_L.dtype)])
 DIGITS_L = np.vstack([DIGITS_L, np.array([-0.042, 0.005, 0.012, 0.012, -0.06, -0.113, -0.122, -0.042, 0.005, 0.012, 0.012, -0.06, -0.113, -0.122, 0.097, 0.179, 0.158, 0.152, 0.011, -0.104, -0.031, 0.135, 0.091, -0.04, -0.067, -0.096, -0.122, 0.12, 0.146, 0.08, -0.078, -0.124, -0.126, -0.126, 0.181, 0.165, 0.245, 0.212, 0.112, -0.061, -0.12, 0.118, -0.086, -0.063, 0.017, 0.197, 0.064, -0.095, -0.061, -0.124, -0.124, -0.101, 0.125, 0.131, -0.078, -0.12, -0.046, -0.086, -0.021, 0.195, 0.064, -0.098, -0.082, 0.163, 0.247, 0.22, 0.127, -0.057, -0.117, 0.023, -0.095, -0.069, -0.086, -0.101, -0.118, -0.12, -0.109], np.float32)])  # the 5 of a real picture: the first one fitted an 8 better (1359 read as 1389)
 COORD_SPLIT = False  # find the digits by the gaps between them
-COORD_FONTS = ((6.0, -1.4, 5.5, 7, (6, 10), DIGITS, np.arange(10)), (6.6, 0.5, 6.5, 8, (7, 11), DIGITS_L, np.append(np.arange(10), [1, 5])))
+# The bolder digits of the game run on Linux itself (other fonts than on Windows),
+# from 21 pictures read by eye: each as 10 and as 11 px high text draws it. With
+# the ones above 1356 read as 1256 and 3107 as 3197, at 0.74-0.82.
+DIGITS_N = np.array([[-.171,-.171,-.157,-.144,-.138,-.150,-.167,-.170,-.139,.011,.118,.148,.087,-.106,-.163,.019,.153,.127,.102,.164,.028,-.117,.126,.141,-.018,-.147,.087,.095,-.082,.133,.100,-.063,-.161,.036,.102,-.044,.142,.090,-.077,-.166,.021,.105,-.035,.143,.088,-.079,-.165,.019,.105,-.048,.138,.098,-.066,-.162,.035,.103,-.090,.129,.130,-.029,-.153,.078,.098,-.151,.061,.160,.093,.054,.149,.038,-.168,-.131,-.022,.042,.054,.013,-.116],[-.166,-.166,-.165,-.165,-.166,-.166,-.167,-.165,-.155,-.081,.073,.083,-.015,-.125,-.164,-.084,.077,.156,.164,.129,-.037,-.147,-.005,.162,.078,.079,.171,.021,-.126,.041,.165,-.025,-.038,.148,.045,-.101,.076,.153,-.050,-.059,.125,.060,-.101,.076,.156,-.047,-.056,.129,.058,-.121,.046,.167,-.023,-.034,.151,.044,-.096,.000,.163,.087,.091,.169,.003,-.024,-.054,.077,.168,.171,.117,-.072,-.109,-.147,-.119,-.046,-.047,-.094,-.154],[-.124,-.123,-.122,-.113,-.104,-.114,-.125,-.124,-.116,-.041,.098,.152,.064,-.108,-.110,.044,.172,.206,.202,.096,-.104,-.087,.098,.065,.079,.175,.096,-.104,-.121,-.106,-.104,.060,.175,.096,-.104,-.127,-.126,-.115,.059,.175,.096,-.103,-.126,-.125,-.115,.059,.175,.097,-.102,-.115,-.124,-.115,.059,.175,.096,-.103,-.106,-.123,-.114,.059,.175,.096,-.103,-.099,-.007,.031,.118,.191,.142,.020,-.096,.030,.076,.079,.081,.080,.053],[-.121,-.121,-.121,-.120,-.120,-.120,-.120,-.120,-.120,-.087,.075,.097,-.037,-.114,-.108,-.040,.113,.225,.177,-.001,-.108,-.087,.016,.148,.180,.183,.004,-.101,-.094,-.046,.003,.107,.179,.004,-.100,-.115,-.119,-.115,.081,.179,.004,-.100,-.099,-.120,-.117,.081,.179,.004,-.101,-.080,-.118,-.117,.081,.179,.003,-.097,-.082,-.058,.007,.140,.205,.089,-.017,-.085,.019,.155,.222,.247,.199,.081,-.110,-.057,.011,.021,.021,.021,-.027],[-.140,-.139,-.133,-.119,-.111,-.119,-.136,-.125,-.097,.008,.111,.153,.100,-.058,-.111,.039,.172,.162,.115,.165,.084,-.081,.069,.125,-.003,-.121,.045,.136,-.140,-.135,-.127,-.136,-.109,.061,.140,-.140,-.141,-.140,-.121,.022,.162,.074,-.139,-.140,-.117,.031,.166,.162,-.048,-.138,-.109,.043,.169,.145,-.004,-.130,-.125,.027,.160,.136,-.026,-.124,-.141,-.028,.118,.193,.141,.066,.063,.040,-.041,.038,.079,.077,.075,.075,.050],[-.161,-.162,-.163,-.163,-.162,-.161,-.159,-.132,-.138,-.060,.071,.072,-.015,-.129,-.111,-.045,.113,.164,.167,.140,-.042,-.081,.018,.144,.074,.091,.177,.027,-.092,-.053,.004,-.083,.009,.178,.045,-.114,-.161,-.155,-.037,.145,.152,-.034,-.054,-.121,-.039,.142,.115,-.008,-.141,.056,.005,.106,.134,-.031,-.128,-.161,.040,.078,.189,.127,.025,.015,-.057,-.025,.109,.218,.206,.183,.180,.047,-.117,-.072,-.035,-.027,-.027,-.028,-.083],[-.131,-.130,-.125,-.118,-.119,-.125,-.131,-.131,-.079,.030,.130,.159,.106,-.054,-.123,.093,.197,.145,.130,.180,.083,-.069,.098,.092,-.052,-.120,.050,.131,-.131,-.126,-.128,-.133,-.109,.076,.111,-.131,-.131,-.107,.074,.172,.165,-.022,-.129,-.131,-.105,.073,.172,.184,.022,-.126,-.132,-.130,-.112,-.099,.043,.129,-.038,.102,.065,-.069,-.126,.004,.132,-.081,.129,.195,.112,.074,.146,.122,-.115,-.073,-.006,.044,.060,.033,-.064],[-.135,-.136,-.136,-.135,-.135,-.137,-.136,-.135,-.127,-.067,.085,.120,.036,-.098,-.131,-.088,.116,.175,.171,.188,.003,-.120,-.031,.142,.064,.028,.185,.076,-.126,-.083,-.015,-.080,-.049,.181,.070,-.135,-.135,-.126,.032,.194,.162,-.031,-.136,-.135,-.130,-.044,.064,.165,.063,-.119,-.023,.074,-.058,-.083,.129,.111,-.079,-.015,.170,.109,.065,.183,.085,-.046,-.054,.126,.175,.163,.180,.020,-.091,-.119,-.087,-.017,-.000,-.037,-.110],[-.128,-.129,-.130,-.130,-.127,-.113,-.120,-.129,-.128,-.128,-.117,-.042,.131,.060,-.128,-.128,-.126,-.073,.097,.197,.090,-.128,-.129,-.101,.016,.175,.125,.090,-.129,-.120,-.037,.142,.079,.052,.090,-.127,-.075,.079,.138,-.060,.049,.090,-.063,.010,.161,-.013,-.091,.049,.090,.057,.132,.150,.030,.037,.117,.137,.072,.154,.195,.192,.193,.195,.191,-.097,-.094,-.090,-.090,-.070,.055,.098,-.097,-.128,-.128,-.130,-.108,-.027,-.007],[-.126,-.126,-.126,-.126,-.126,-.127,-.127,-.126,-.126,-.126,-.092,.070,.099,-.063,-.117,-.126,-.125,-.014,.172,.185,-.039,-.108,-.126,-.106,.065,.165,.188,-.036,-.103,-.118,-.055,.110,.101,.174,-.036,-.091,-.048,.084,.044,.050,.171,-.035,-.047,.087,.154,.025,.098,.185,.027,-.031,.133,.182,.160,.183,.205,.121,-.047,.036,.056,.063,.114,.184,.063,-.089,-.117,-.128,-.110,.045,.173,-.035,-.107,-.120,-.128,-.122,-.070,-.022,-.094],[-.142,-.142,-.124,-.124,-.125,-.126,-.130,-.124,-.012,.149,.153,.152,.152,.085,-.117,.021,.190,.127,.067,.067,.020,-.110,.036,.170,.003,-.141,-.140,-.140,-.104,.049,.166,.009,-.040,-.034,-.132,-.098,.065,.202,.195,.199,.196,.063,-.109,.010,.091,.040,-.036,.053,.132,-.142,-.137,-.123,-.128,-.136,-.066,.146,-.106,-.007,.022,-.092,-.138,-.052,.135,-.114,.022,.178,.122,.048,.128,.104,-.143,-.113,-.030,.029,.051,.014,-.084],[-.158,-.158,-.158,-.153,-.152,-.152,-.152,-.121,-.089,.112,.150,.151,.148,-.009,-.083,-.057,.185,.150,.105,.102,-.025,-.060,-.036,.192,.023,-.089,-.091,-.118,-.056,-.016,.193,.024,-.027,-.104,-.152,-.055,-.011,.158,.140,.132,.190,-.002,-.063,-.124,-.094,-.102,-.096,.119,.100,.028,-.050,.023,-.101,-.105,.125,.079,-.039,-.041,.164,.104,.096,.196,.021,-.071,-.057,.152,.142,.146,.193,-.019,-.147,-.145,-.088,-.008,-.010,-.063,-.139],[-.168,-.167,-.163,-.150,-.138,-.143,-.162,-.167,-.158,-.055,.081,.141,.106,-.074,-.161,-.041,.124,.167,.125,.155,.066,-.125,.040,.154,.033,-.143,-.075,-.050,-.083,.083,.140,-.027,-.101,-.098,-.158,-.063,.101,.157,.123,.173,.167,.012,-.055,.110,.168,.078,-.038,.061,.107,-.074,.094,.140,-.030,-.152,-.039,.120,-.107,.064,.151,.005,-.159,-.031,.114,-.141,-.003,.146,.130,.042,.100,.087,-.153,-.141,-.061,.025,.047,.013,-.095],[-.168,-.171,-.173,-.173,-.171,-.169,-.169,-.107,-.167,-.123,.052,.121,.043,-.120,-.081,-.118,.031,.181,.189,.182,-.013,-.073,-.053,.122,.108,.014,.055,-.046,-.063,.003,.157,.028,-.092,-.088,-.130,-.044,.042,.183,.153,.137,.147,-.009,-.002,.048,.176,.039,-.051,.101,.081,-.017,.012,.154,.019,-.091,.085,.080,-.067,-.052,.115,.133,.074,.162,.050,-.110,-.112,.042,.173,.155,.152,-.010,-.168,-.170,-.138,-.049,-.027,-.070,-.144],[-.109,-.094,-.083,-.085,-.085,-.083,-.089,-.036,.113,.176,.176,.176,.176,.140,-.044,.089,.143,.143,.145,.165,.174,-.111,-.109,-.107,-.108,-.084,.076,.121,-.111,-.113,-.114,-.107,.014,.170,.028,-.112,-.113,-.113,-.055,.120,.181,-.046,-.113,-.112,-.105,.042,.188,.121,-.096,-.090,-.113,-.065,.112,.191,.044,-.112,-.064,-.111,.003,.168,.159,-.034,-.113,-.087,-.106,.041,.188,.132,-.070,-.113,-.089,-.106,-.004,.085,.028,-.099,-.113],[-.125,-.124,-.123,-.122,-.123,-.123,-.122,-.072,.034,.134,.160,.160,.158,.050,-.025,.062,.174,.204,.213,.238,.114,-.013,-.034,.025,.045,.105,.207,.084,-.030,-.120,-.124,-.085,.111,.193,.008,-.046,-.116,-.120,.016,.194,.106,-.081,-.010,-.113,-.095,.117,.165,-.014,-.107,.008,-.111,-.054,.163,.100,-.064,-.106,-.017,-.111,-.020,.185,.049,-.095,-.111,-.060,-.109,.001,.193,.026,-.107,-.119,-.114,-.119,-.081,-.015,-.079,-.120,-.122],[-.177,-.175,-.168,-.155,-.144,-.155,-.171,-.177,-.124,-.009,.094,.138,.085,-.082,-.164,.024,.160,.109,.025,.118,.071,-.107,.085,.147,-.016,-.163,.012,.119,-.145,.058,.160,.030,-.140,.042,.104,-.174,-.104,.060,.165,.173,.155,-.043,-.162,-.021,.123,.132,.080,.134,.041,-.092,.094,.133,-.033,-.135,-.004,.116,-.061,.116,.126,-.065,-.170,-.029,.124,-.117,.062,.162,.067,-.028,.077,.106,-.139,-.120,-.042,.018,.042,.013,-.086],[-.189,-.189,-.189,-.189,-.189,-.191,-.192,-.181,-.168,-.096,.047,.088,.010,-.142,-.115,-.094,.065,.142,.127,.147,-.023,-.027,-.019,.141,.078,.010,.138,.063,-.026,-.022,.142,.040,-.056,.122,.065,-.123,-.102,.047,.165,.164,.156,-.033,-.027,-.015,.126,.084,.036,.131,.055,.041,.043,.165,-.022,-.100,.082,.099,.009,.010,.155,.068,.001,.128,.078,-.089,-.085,.063,.148,.148,.141,-.005,-.178,-.175,-.138,-.073,-.056,-.092,-.158],[-.154,-.154,-.154,-.154,-.154,-.154,-.153,-.034,-.152,-.104,.072,.176,.084,-.110,-.067,-.115,.061,.182,.155,.210,.015,-.152,-.059,.131,.026,-.102,.081,.084,-.152,-.020,.170,-.002,-.127,.040,.098,-.027,-.092,.077,.138,.069,.154,.116,.079,-.105,-.143,-.036,-.010,.066,.095,.041,-.100,-.062,-.080,-.104,.078,.080,-.034,-.100,.079,.178,.142,.210,.008,-.034,-.100,.079,.178,.142,.210,.008,-.140,-.149,-.103,.005,.036,-.025,-.130]], np.float32)
+DIGITS_N_OF = np.array([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9])
+COORD_NATIVE_MIN = 0.88  # fit that makes it that font (0.93-0.99 there; through Parsec up to 0.85, and wrong)
+COORD_FONTS = ((6.0, -1.4, 5.5, 7, (6, 10), DIGITS, np.arange(10)), (6.6, 0.5, 6.5, 8, (7, 11), DIGITS_L, np.append(np.arange(10), [1, 5])),
+               (5.94, -1.9, 5.2, 7, (7, 11), DIGITS_N, DIGITS_N_OF), (6.45, -1.45, 5.7, 7, (7, 11), DIGITS_N, DIGITS_N_OF))
 DEATH_SOUND = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
 PANEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "parsec-panel")
 # Under `uv run --script` the script's own venv is first on PATH; its python3
@@ -267,8 +279,134 @@ class ShmSegment(ctypes.Structure):
     _fields_ = [("shmseg", ctypes.c_ulong), ("shmid", ctypes.c_int), ("shmaddr", ctypes.c_void_p), ("readOnly", ctypes.c_int)]
 
 
+class WindowGone(Exception):
+    """The game's window was closed."""
+
+
+class Window:
+    """A game's own window on the desktop's X server (--window PID), instead of
+    an instance's server. There XTEST goes to whatever has focus, so input only
+    passes while the game has it: what is held is let go of the moment it loses
+    focus, and pressed again when it is back."""
+
+    def __init__(self, display: str, pid: int) -> None:
+        self.X = X = ctypes.CDLL(ctypes.util.find_library("X11"))
+        self.xt = ctypes.CDLL(ctypes.util.find_library("Xtst"))
+        u, p = ctypes.c_ulong, ctypes.c_void_p
+        X.XOpenDisplay.restype, X.XOpenDisplay.argtypes = p, [ctypes.c_char_p]
+        X.XDefaultRootWindow.restype, X.XDefaultRootWindow.argtypes = u, [p]
+        X.XInternAtom.restype, X.XInternAtom.argtypes = u, [p, ctypes.c_char_p, ctypes.c_int]
+        X.XQueryTree.argtypes = [p, u, p, p, p, p]
+        X.XGetWindowProperty.argtypes = [p, u, u, ctypes.c_long, ctypes.c_long, ctypes.c_int, u, p, p, p, p, p]
+        X.XGetGeometry.argtypes = [p, u] + [p] * 7
+        X.XTranslateCoordinates.argtypes = [p, u, u, ctypes.c_int, ctypes.c_int, p, p, p]
+        X.XGetInputFocus.argtypes = [p, p, p]
+        X.XFlush.argtypes = X.XFree.argtypes = [p]
+        self._types(self.xt)
+        # Xlib's own handler ends the process on a window that has just closed,
+        # with the buttons still down on the desktop's server.
+        self.on_error = ctypes.CFUNCTYPE(ctypes.c_int, p, p)(lambda *_: 0)
+        X.XSetErrorHandler(self.on_error)
+        self.dpy = X.XOpenDisplay(display.encode())
+        if not self.dpy:
+            sys.exit(f"cannot open {display}")
+        self.root = X.XDefaultRootWindow(self.dpy)
+        self.id = self._find(pid)
+        if not self.id:
+            sys.exit(f"no X11 window of process {pid} on {display}")
+        self.lock = threading.Lock()
+        self.held: set[tuple[str, int]] = set()
+        self.focused = self._has_focus()
+
+    @staticmethod
+    def _types(xt) -> None:
+        p, ui, i, u = ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong
+        xt.XTestFakeKeyEvent.argtypes = xt.XTestFakeButtonEvent.argtypes = [p, ui, i, u]
+        xt.XTestFakeRelativeMotionEvent.argtypes = [p, i, i, u]
+        xt.XTestFakeMotionEvent.argtypes = [p, i, i, i, u]
+
+    def _find(self, pid: int) -> int:
+        """The largest window of that process (Wine keeps some 1x1 ones)."""
+        X, atom = self.X, self.X.XInternAtom(self.dpy, b"_NET_WM_PID", 0)
+        r, parent, n = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_uint()
+        kids = ctypes.POINTER(ctypes.c_ulong)()
+        if not X.XQueryTree(self.dpy, self.root, ctypes.byref(r), ctypes.byref(parent), ctypes.byref(kids), ctypes.byref(n)):
+            return 0
+        best = (0, 0)
+        for k in range(n.value):
+            typ, fmt, count, left = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong()
+            data = ctypes.POINTER(ctypes.c_ulong)()
+            X.XGetWindowProperty(self.dpy, kids[k], atom, 0, 1, 0, 6, ctypes.byref(typ), ctypes.byref(fmt), ctypes.byref(count), ctypes.byref(left), ctypes.byref(data))  # 6: XA_CARDINAL
+            if not data:
+                continue
+            if count.value and data[0] == pid:
+                w, h = self.size(kids[k])
+                best = max(best, (w * h, kids[k]))
+            X.XFree(data)
+        if n.value:
+            X.XFree(kids)
+        return best[1]
+
+    def size(self, win: int) -> tuple[int, int]:
+        r, x, y = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int()
+        w, h, bw, depth = (ctypes.c_uint() for _ in range(4))
+        self.X.XGetGeometry(self.dpy, win, *[ctypes.byref(v) for v in (r, x, y, w, h, bw, depth)])
+        return w.value, h.value
+
+    def _has_focus(self) -> bool:
+        win, revert = ctypes.c_ulong(), ctypes.c_int()
+        self.X.XGetInputFocus(self.dpy, ctypes.byref(win), ctypes.byref(revert))
+        return win.value == self.id
+
+    def _send(self, xt, dpy, kind: str, code: int, down: int) -> int:
+        return (xt.XTestFakeButtonEvent if kind == "b" else xt.XTestFakeKeyEvent)(dpy, code, down, 0)
+
+    def watch(self) -> None:
+        """Follow the focus, in a thread of its own on this connection."""
+        def run() -> None:
+            while True:
+                focused = self._has_focus()
+                if focused != self.focused:
+                    with self.lock:
+                        self.focused = focused
+                        for kind, code in sorted(self.held):
+                            self._send(self.xt, self.dpy, kind, code, int(focused))
+                        self.X.XFlush(self.dpy)
+                    log("focus", game=focused)
+                time.sleep(0.02)
+        threading.Thread(target=run, daemon=True).start()
+
+    def gated(self, xt):
+        """xt's four XTEST calls, passed on only while the game has focus."""
+        self._types(xt)
+        gate = self
+
+        def press(kind: str):
+            def send(dpy, code, down, delay):
+                with gate.lock:
+                    (gate.held.add if down else gate.held.discard)((kind, code))
+                    return gate._send(xt, dpy, kind, code, down) if gate.focused else 0
+            return send
+
+        def motion(real):
+            def send(*args):
+                with gate.lock:
+                    return real(*args) if gate.focused else 0
+            return send
+
+        class Gated:
+            XTestFakeButtonEvent = staticmethod(press("b"))
+            XTestFakeKeyEvent = staticmethod(press("k"))
+            XTestFakeRelativeMotionEvent = staticmethod(motion(xt.XTestFakeRelativeMotionEvent))
+            XTestFakeMotionEvent = staticmethod(motion(xt.XTestFakeMotionEvent))
+        return Gated
+
+
+WINDOW: Window | None = None  # set by --window
+
+
 class Screen:
-    """Grabs the root window of one X server as an RGB array."""
+    """Grabs the root window of one X server, or the game's window, as an RGB array."""
 
     def __init__(self, display: str) -> None:
         self.X = X = ctypes.CDLL(ctypes.util.find_library("X11"))
@@ -283,7 +421,7 @@ class Screen:
         self.dpy = X.XOpenDisplay(display.encode())
         if not self.dpy:
             sys.exit(f"cannot open {display}")
-        self.root = X.XDefaultRootWindow(self.dpy)
+        self.root = WINDOW.id if WINDOW else X.XDefaultRootWindow(self.dpy)
         self.mapping = None  # from grab()'s picture back to this screen (normalize)
         self.shm_image = self.shm_pixels = None
         self.shm_size = (0, 0)
@@ -360,13 +498,25 @@ class Screen:
 
     def to_screen(self, x: float, y: float) -> tuple[int, int]:
         """A place in grab()'s picture on the instance's real screen."""
+        ox, oy = self.origin()
         if self.mapping is None:
-            return round(x), round(y)
+            return ox + round(x), oy + round(y)
         gx, gy, sx, sy = self.mapping
-        return round(gx + x * sx), round(gy + (y - REF_GAME[1]) * sy)
+        return ox + round(gx + x * sx), oy + round(gy + (y - REF_GAME[1]) * sy)
+
+    def origin(self) -> tuple[int, int]:
+        """Where the picture's corner is on the X server's screen."""
+        if WINDOW is None:
+            return 0, 0
+        x, y, child = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
+        self.X.XTranslateCoordinates.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int] + [ctypes.c_void_p] * 3
+        self.X.XTranslateCoordinates(self.dpy, self.root, WINDOW.root, 0, 0, ctypes.byref(x), ctypes.byref(y), ctypes.byref(child))
+        return x.value, y.value
 
     def grab_raw(self) -> np.ndarray:
         w, h = self.size()
+        if WINDOW and not (w and h):
+            raise WindowGone
         if self.Xext:
             if self.shm_size != (w, h):
                 self.shm_open(w, h)
@@ -470,12 +620,15 @@ def blue_mask(rgb: np.ndarray) -> np.ndarray:
 
 def yellow_mask(rgb: np.ndarray) -> np.ndarray:
     """Yellow name plates (Mimic): hue about 50-68, red and green close, blue low."""
-    r = rgb[:, :, 0].astype(np.int32)
-    g = rgb[:, :, 1].astype(np.int32)
-    b = rgb[:, :, 2].astype(np.int32)
-    hi = np.maximum(r, g)
-    lo = np.minimum(r, g)
-    return (b < lo) & (hi >= VAL_MIN) & ((hi - b) * 100 >= SAT_MIN * 100 * hi) & ((lo - b) * 100 >= 83 * (hi - b))
+    # In two goes, as in blue_mask.
+    mask = (rgb[:, :, 0] >= VAL_MIN) | (rgb[:, :, 1] >= VAL_MIN)
+    mask &= (rgb[:, :, 2] < rgb[:, :, 0]) & (rgb[:, :, 2] < rgb[:, :, 1])
+    ys, xs = np.nonzero(mask)
+    px = rgb[ys, xs].astype(np.int32)
+    r, g, b = px[:, 0], px[:, 1], px[:, 2]
+    hi, lo = np.maximum(r, g), np.minimum(r, g)
+    mask[ys, xs] = ((hi - b) * 100 >= SAT_MIN * 100 * hi) & ((lo - b) * 100 >= 83 * (hi - b))
+    return mask
 
 
 def hues(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -807,10 +960,9 @@ def detect(rgb: np.ndarray, kind: str = "gamekeeper", mobs: list[dict] | None = 
     else:
         mask = yellow_mask(game) if kind == "mimic" else blue_mask(game)
         plates = text_plates(game, mask, scale, MIMIC_WIDTH if kind == "mimic" else NAME_WIDTH, 170 if kind == "mimic" else None)
-        if kind == "gamekeeper":
-            # One line of text, 7-10 px at 1080p; a taller cyan patch (a skill
-            # effect at the character's feet) is not his name.
-            plates = [q for q in plates if q["h"] <= 12 * scale]
+        # One line of text, 7-10 px at 1080p; a taller cyan patch (a skill effect
+        # at the character's feet) or yellow one (a damage number) is no name.
+        plates = [q for q in plates if q["h"] <= 12 * scale]
     hits = [dict(p, x=gx + p["x"], y=gy + p["y"],
                  # Name centre, relative to the crosshair in the middle of the game picture.
                  dx=round(gx + p["x"] + p["w"] / 2 - (gx + gw / 2)), dy=round(gy + p["y"] + p["h"] / 2 - (gy + gh / 2)))
@@ -1017,19 +1169,30 @@ class Scanner:
     on the screen (which is when it counts) it held the rest of the bot down to
     3.5 frames a second. Takes the newest picture whenever it is free."""
 
-    def __init__(self) -> None:
-        self.buf = mmap.mmap(-1, SCAN_BYTES)
-        self.conn, child = multiprocessing.Pipe()
-        self.busy, self.sent, self.result, self.numbers = False, None, ([], [], []), False
-        if os.fork() == 0:
-            self.conn.close()
-            try:
-                self.work(child)
-            finally:
-                os._exit(0)
-        child.close()
+    # One after the other they took 0.26 s, and what the bot turned to was up to
+    # half a second old: each search has a process and a picture of its own.
+    PARTS = ("mimic", "mob", "bars", "numbers")
 
-    def work(self, conn) -> None:
+    def __init__(self) -> None:
+        self.result, self.numbers = {"mimic": [], "mob": [], "bars": []}, False
+        self.mimics_of = 0.0  # when the picture the Mimics were found in was taken
+        self.parts = []
+        for name in self.PARTS:
+            buf = mmap.mmap(-1, SCAN_BYTES)
+            conn, child = multiprocessing.Pipe()
+            if os.fork() == 0:
+                conn.close()
+                for p in self.parts:
+                    p["conn"].close()  # or the others never see this end closed
+                try:
+                    self.work(name, buf, child)
+                finally:
+                    os._exit(0)
+            child.close()
+            self.parts.append({"name": name, "buf": buf, "conn": conn, "busy": False, "sent": None, "at": 0.0})
+
+    @staticmethod
+    def work(name: str, buf, conn) -> None:
         mobs: list[dict] = []
         white = None
         while True:
@@ -1039,19 +1202,32 @@ class Scanner:
                 return
             if new is not None:
                 mobs = new
-            rgb = np.frombuffer(self.buf, np.uint8, count=shape[0] * shape[1] * shape[2]).reshape(shape)
-            seen, white = fight_numbers(rgb, white if still else None)
-            conn.send(((detect(rgb, "mimic"), detect(rgb, "mob", mobs), hp_bars(rgb)), seen))
+            rgb = np.frombuffer(buf, np.uint8, count=shape[0] * shape[1] * shape[2]).reshape(shape)
+            if name == "numbers":
+                found, white = fight_numbers(rgb, white if still else None)
+            else:
+                found = hp_bars(rgb) if name == "bars" else detect(rgb, name, mobs)
+            conn.send(found)
 
-    def look(self, rgb: np.ndarray, mobs: list[dict], still: bool) -> tuple[list, list, list]:
-        if self.busy and self.conn.poll():
-            (self.result, seen), self.busy = self.conn.recv(), False
-            self.numbers = self.numbers or seen
-        if not self.busy:
-            np.frombuffer(self.buf, np.uint8, count=rgb.size)[:] = rgb.ravel()
-            self.conn.send((rgb.shape, None if mobs is self.sent else mobs, still))
-            self.sent, self.busy = mobs, True
-        return self.result
+    def look(self, rgb: np.ndarray, mobs: list[dict], still: bool, now: float) -> tuple[list, list, list]:
+        for p in self.parts:
+            if p["busy"] and p["conn"].poll():
+                found, p["busy"] = p["conn"].recv(), False
+                if p["name"] == "numbers":
+                    self.numbers = self.numbers or found
+                else:
+                    self.result[p["name"]] = found
+                if p["name"] == "mimic":
+                    self.mimics_of = p["at"]
+            if not p["busy"] and (p["name"] != "mob" or mobs) and now - p["at"] >= SCAN_EVERY:
+                own = np.frombuffer(p["buf"], np.uint8, count=rgb.size).reshape(rgb.shape)
+                own[:] = rgb
+                hide_hp_panel(own)
+                p["conn"].send((rgb.shape, None if mobs is p["sent"] else mobs, still))
+                p["sent"], p["busy"], p["at"] = mobs, True, now
+            elif p["name"] == "mob" and not mobs:
+                self.result["mob"] = []
+        return self.result["mimic"], self.result["mob"], self.result["bars"]
 
 
 def write_film(folder: str, stamp: str, frames: list, long_frames: list) -> None:
@@ -1108,6 +1284,8 @@ class Input:
         xt.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
         xt.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
         xt.XTestFakeRelativeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
+        if WINDOW:
+            self.xt = WINDOW.gated(xt)
         screen.X.XFlush.argtypes = [ctypes.c_void_p]
         self.keys_down: set[int] = set()
 
@@ -1193,6 +1371,10 @@ class Input:
             self.pitch(-CAMERA_BACK, 0.4)
             if abs(self.pointer()[0] - (bottom - CAMERA_BACK)) <= 3:
                 return attempt, True
+        # A game run here, not through Parsec, keeps putting the pointer back in the
+        # middle, and it says nothing. The game's own stop is still there to count from.
+        self.pitch(2 * bottom, 1.2)
+        self.pitch(-CAMERA_BACK, 0.4)
         return 3, False
 
     def button(self, down: bool) -> None:
@@ -1215,7 +1397,8 @@ class Input:
         """A left click at (x, y) on the screen (the death window shows a
         pointer, so the game takes it where it is). The pointer stays there:
         moved back, with the window gone, the game reads a jerk of the camera."""
-        self.xt.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
+        if not WINDOW:
+            self.xt.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
         x, y = self.screen.to_screen(x, y)  # found on the scaled picture
         # From beside it: with the pointer there already no motion goes out, and
         # click after click went unheard (13 at 13:27, the character left lying).
@@ -1315,6 +1498,8 @@ class MacroPlayer:
         xt.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
         xt.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
         xt.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
+        if WINDOW:
+            self.xt = WINDOW.gated(xt)
         X.XDefaultRootWindow.restype = ctypes.c_ulong
         X.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
         u, i, ui = ctypes.c_ulong, ctypes.c_int, ctypes.c_uint
@@ -1466,11 +1651,15 @@ class MacroPlayer:
             self.codes[name] = int(self.X.XKeysymToKeycode(self.dpy, ks)) if ks else 0
         return self.codes[name]
 
+    @staticmethod
+    def focused() -> bool:
+        return WINDOW is None or WINDOW.focused
+
     # ---- playing
     def going(self, run: tuple) -> bool:
         """Still the same run: on, not paused, the same macro and start."""
         self.refresh()
-        return not self.quit.is_set() and self.on and not self.paused and (self.name, self.since) == run
+        return not self.quit.is_set() and self.on and not self.paused and self.focused() and (self.name, self.since) == run
 
     def wait_until(self, deadline: float, run: tuple) -> bool:
         while True:
@@ -1540,7 +1729,7 @@ class MacroPlayer:
         try:
             while not self.quit.is_set():
                 self.refresh()
-                if not self.on or self.paused:
+                if not self.on or self.paused or not self.focused():
                     self.release_all()
                     run = None
                     self.quit.wait(0.05)
@@ -1919,6 +2108,8 @@ def _read_coords_in(rgb: np.ndarray, box: tuple[float, float, float, float], nea
                 top = sc.max(axis=1)
                 kept = top[:last]
                 r = (int("".join(map(str, d[:4]))), int("".join(map(str, d[4:last]))), min(float(kept.mean()), float(kept.min()) + 0.2))
+            if font[5] is DIGITS_N and r[2] < COORD_NATIVE_MIN:
+                continue
             if best_read is None or r[2] > best_read[2]:
                 best_read, hit = r, ((x0 + bx - gx) / gw, (y0 + by - gy) / gh)
     return None if best_read is None else (best_read, hit)
@@ -1966,6 +2157,21 @@ def _hp_bars(rgb: np.ndarray, w: int, y0: int) -> list[tuple[float, int, int, in
     r, g, b = a[..., 0], a[..., 1], a[..., 2]
     blue = (b > 120) & (b > r + 60) & (b > g + 20)
     return [(f, top + y0, x0, x1) for f, top, x0, x1 in (_hp_over(r, g, b, bar) for bar in _bar_rows(blue, w))]
+
+
+HUD_ROUND_HP = (-34, 48, -46, 66)  # px at 1080p: the panel's top and bottom from the MP bar's top row, its sides from the bar's ends
+
+
+def hide_hp_panel(rgb: np.ndarray) -> None:
+    """The character's own HP panel blacked out, in place. Dragged up, its gold
+    level ("100") reads as damage numbers and its red bar as wounded mobs': the
+    fight never ended, and nobody looked round for the Gamekeeper (27.12)."""
+    if HP_AT is None:
+        return
+    s = game_rect(rgb.shape[1], rgb.shape[0])[3] / 1080
+    top, x0, x1 = HP_AT
+    up, down, left, right = (round(v * s) for v in HUD_ROUND_HP)
+    rgb[max(top + up, 0) : top + down, max(x0 + left, 0) : x1 + right] = 0
 
 
 def hp_fraction(rgb: np.ndarray) -> float | None:
@@ -2092,11 +2298,15 @@ def hp_bars(rgb: np.ndarray) -> list[list]:
     gx, gy, gw, gh = game_rect(w, h)
     s = gh / 1080
     y1 = round(0.76 * gh)  # below that the HUD
-    z = rgb[gy : gy + y1, gx : gx + gw].astype(np.int16)
+    z = rgb[gy : gy + y1, gx : gx + gw]
     m = (z[..., 0] >= 150) & (z[..., 1] <= 70) & (z[..., 2] <= 70)
     for x0, y0, x1, yb in EXCLUDE:
         m[int(y0 * gh) : int(yb * gh), int(x0 * gw) : int(x1 * gw)] = False
-    runs = long_runs(m, max(10, round(16 * s)))
+    n = max(10, round(16 * s))
+    runs = np.zeros_like(m)
+    some = np.nonzero(np.count_nonzero(m, axis=1) >= n)[0]  # few rows have a run at all
+    if len(some):
+        runs[some] = long_runs(m[some], n)
     t = max(4, round(6 * s))
     thin = runs & ~np.roll(runs, t, axis=0) & ~np.roll(runs, -t, axis=0)
     found: list[list] = []
@@ -2111,6 +2321,9 @@ def hp_bars(rgb: np.ndarray) -> list[list]:
     found = [b for b in found if b[2] >= 30 * s]
     # A blue MP bar right under it: the party or target frame of the UI
     # (dragged anywhere), not a mob; it was hunted 880 px off (vm2, 14.11).
+    if not found:
+        return []
+    z = z.astype(np.int16)
     blue = (z[..., 2] >= 150) & (z[..., 2] >= z[..., 0] + 60) & (z[..., 2] >= z[..., 1] + 30)
     found = [b for b in found if not blue[b[1] + max(2, round(2 * s)) : b[1] + round(10 * s), max(b[0] - round(10 * s), 0) : b[0] + round(40 * s)].any()]
     if len(found) > MAX_BARS:
@@ -2264,6 +2477,7 @@ class Follower:
         self.sweep_ended = 0.0
         self.sweep_fast = False  # this look round is after a blow of his
         self.next_sweep = time.time() + SWEEP_EVERY
+        self.turned_at = 0.0  # when the last turn ended
         self.numbers_at = 0.0  # when damage numbers last showed
         self.white_prev = None  # the white strokes of the frame before
         self.keeper_frames = 0  # frames running with the Gamekeeper's name in view
@@ -2337,12 +2551,16 @@ class Follower:
         """Turn the camera by an angle (radians, plus: to the right), like a hand."""
         self.inp.turn(round(angle * self.upr), seconds)
         self.yaw += angle
-        self.next_turn = time.time() + STREAM_LAG
+        self.turned_at = time.time()
+        self.next_turn = self.turned_at + STREAM_LAG
 
     def recapture(self) -> None:
         """Parsec stops passing mouse turns to the game once its window loses
         focus, until it sees a click. The click leaves the left button as it
         was: the macro may be holding it."""
+        if WINDOW:  # no Parsec in between, nothing to wake
+            self.captured_at = time.time()
+            return
         held = self.inp.button_held()
         self.inp.button(not held)
         time.sleep(0.06)
@@ -2810,7 +3028,7 @@ class Follower:
             doing = "fight"
         lost = now - max(self.pos_time, self.macro_since)
         state = {"at": round(now), "doing": doing, "fps": round(self.frames / max(now - self.frames_from, 0.1), 1),
-                 "posLost": round(lost) if self.macro_on and not self.dead and lost > 10 else 0,
+                 "posLost": round(lost) if self.macro_on and self.mode != "macro" and not self.dead and lost > 10 else 0,  # the macro alone reads none
                  "spot": self.anchor and list(self.anchor),
                  "player": self.player and {"on": self.player.on, "paused": self.player.paused, "lifted": self.player.lifted,
                                             "presses": self.player.presses, "name": self.player.name, "since": self.player.since}}
@@ -3306,7 +3524,7 @@ class Follower:
         if SCAN_ASYNC:
             self.scanner = self.scanner or Scanner()
             still = self.walking is None and now >= self.next_turn and self.sweep is None
-            found, self.spot_mobs, self.spot_bars = self.scanner.look(rgb, self.mobs, still)
+            found, self.spot_mobs, self.spot_bars = self.scanner.look(rgb, self.mobs, still, now)
         else:
             found, self.spot_mobs, self.spot_bars = detect(rgb, "mimic"), detect(rgb, "mob", self.mobs), hp_bars(rgb)
         mimics = found + self.spot_mobs  # whatever comes to this spot
@@ -3390,7 +3608,8 @@ class Follower:
             self.want_since = None
             return
         self.want_since = self.want_since or now
-        if now - self.want_since >= MIMIC_REACT and now >= self.next_turn and (close or now >= self.quiet_until):
+        fresh = self.scanner is None or self.scanner.mimics_of >= self.turned_at + STREAM_LAG  # not a picture from before the last turn showed
+        if fresh and now - self.want_since >= MIMIC_REACT and now >= self.next_turn and (close or now >= self.quiet_until):
             # Like a player noticing: smoothly, a little short of the name.
             dx, dy = self.where(hit)
             if close:
@@ -3790,7 +4009,7 @@ def main() -> int:
     args = []
     while argv:
         a = argv.pop(0)
-        if a in ("--interval", "--snapshots", "--image", "--hunt", "--calibrate", "--home-test", "--teach", "--teach-leader", "--mode"):
+        if a in ("--interval", "--snapshots", "--image", "--hunt", "--calibrate", "--home-test", "--teach", "--teach-leader", "--mode", "--window", "--native"):
             opts[a] = argv.pop(0)
         else:
             args.append(a)
@@ -3808,7 +4027,13 @@ def main() -> int:
     if len(args) != 1:
         print(__doc__.split("\n\n")[-2], file=sys.stderr)
         return 2
-    display = args[0]
+    # ":0/linux" with --window: the desktop's server, and whose guard it is.
+    display = args[0].split("/")[0]
+    if "--window" in opts:
+        global WINDOW
+        WINDOW = Window(display, int(opts["--window"]))
+        if "--hunt" not in opts:
+            WINDOW.watch()
     if "--calibrate" in opts:
         return calibrate(Screen(display), opts["--calibrate"])
     if "--home-test" in opts:
@@ -3829,8 +4054,10 @@ def main() -> int:
         return teach(screen, opts["--teach-leader"], leader=True)
     if "--teach" in opts:
         return teach(Screen(display), opts["--teach"])
+    if WINDOW or "--native" in opts:
+        globals().update(NATIVE_TIMES)
     interval = float(opts.get("--interval", "0.5"))
-    snaps = opts.get("--snapshots") or os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "parsec-multi", f"guard{display.replace(':', '-')}")
+    snaps = opts.get("--snapshots") or os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "parsec-multi", f"guard{args[0].replace(':', '-').replace('/', '-')}")
     os.makedirs(snaps, exist_ok=True)
     screen = Screen(display)
     instance = opts.get("--hunt")
@@ -3842,6 +4069,8 @@ def main() -> int:
     if follower:
         if mode != "macro":
             follower.scanner = Scanner()  # forked before the macro's thread starts: a fork copies only the forking thread
+        if WINDOW:
+            WINDOW.watch()  # after the fork too
         follower.player = player = MacroPlayer(display, instance)
     if follower:
         # The macro alone needs only to see a death: a few frames a second.
@@ -3864,9 +4093,16 @@ def main() -> int:
     last_snap = 0.0
     print(json.dumps({"event": "start", "display": display, "size": screen.size(), "snapshots": snaps, "hunt": instance, "mode": mode if instance else None}), flush=True)
     while True:
+        if WINDOW and not WINDOW.focused:
+            if not all(screen.size()):
+                break
+            time.sleep(0.05)
+            continue
         t = time.time()
         try:
             rgb = screen.grab()
+        except WindowGone:
+            break
         except OSError as e:
             print(json.dumps({"event": "error", "error": str(e)}), flush=True)
             time.sleep(interval)
@@ -3893,6 +4129,11 @@ def main() -> int:
             print(json.dumps({"event": "gone", "time": time.strftime("%H:%M:%S")}), flush=True)
             last_seen = 0.0
         time.sleep(max(0.0, interval - (time.time() - t)))
+    log("window-gone")
+    if follower:
+        player.set_on(False)
+        quit_()
+    return 0
 
 
 if __name__ == "__main__":

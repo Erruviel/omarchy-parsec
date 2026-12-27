@@ -24,7 +24,9 @@ Panel {
   readonly property string panelScript: Qt.resolvedUrl("../bin/parsec-panel").toString().replace(/^file:\/\//, "")
 
   property var info: ({})
-  readonly property bool installed: info.installed === true
+  // A native game needs neither Parsec nor bubblewrap.
+  readonly property bool hasNative: instances.some(function (i) { return i.native === true })
+  readonly property bool installed: info.installed === true || hasNative
   readonly property bool hasBwrap: info.bwrap === true
   readonly property var instances: info.instances || []
   readonly property bool showCount: setting("showCount", true) !== false
@@ -75,7 +77,7 @@ Panel {
 
   readonly property string statusText: {
     if (!installed) return strings.t("status.notInstalled")
-    if (!hasBwrap) return strings.t("status.noBwrap")
+    if (!hasBwrap && !hasNative) return strings.t("status.noBwrap")
     if (instances.length === 0) return strings.t("status.none")
     return strings.t("status.summary")
       .arg(Commons.I18n.formatNumber(runningCount))
@@ -205,8 +207,11 @@ Panel {
     editing = name
   }
 
-  function commitEdit(original, name, label, workspace, peer, macro, nested) {
-    var fields = ["label=" + label, "workspace=" + workspace, "peer_id=" + peer, "macro=" + macro, "nested=" + (nested ? "1" : "0")]
+  function commitEdit(original, name, label, workspace, peer, macro, nested, nativeGame, win, exe) {
+    // A native entry keeps no Parsec fields.
+    var fields = ["label=" + label, "workspace=" + workspace, "peer_id=" + (nativeGame ? "" : peer), "macro=" + macro,
+                  "nested=" + (nested ? "1" : "0"), "native=" + (nativeGame ? "1" : "0"), "win=" + (nativeGame && !nested ? win : ""),
+                  "exe=" + (nativeGame ? exe : "")]
     if (original === "") runAction(["add", "name=" + name].concat(fields), name)
     else runAction(["set", original].concat(fields), original)
     editing = ""
@@ -263,8 +268,8 @@ Panel {
     fontFamily: root.fontFamily
     foreground: root.barForeground
     onDismissed: root.editing = ""
-    onSaved: function (original, name, label, workspace, peer, macro, nested) {
-      root.commitEdit(original, name, label, workspace, peer, macro, nested)
+    onSaved: function (original, name, label, workspace, peer, macro, nested, nativeGame, win, exe) {
+      root.commitEdit(original, name, label, workspace, peer, macro, nested, nativeGame, win, exe)
     }
     onRemoved: function (name) { root.removeInstance(name) }
   }
@@ -688,14 +693,22 @@ Panel {
 
     readonly property bool running: inst.running === true
     readonly property bool connected: inst.connected === true
+    // A game on Linux itself. On the desktop there is only its window, nothing
+    // to launch or stop; with an X server of its own it is run from here.
+    readonly property bool isNative: inst.native === true
+    readonly property bool onDesktop: isNative && !inst.display
+    readonly property bool canGuard: running && (inst.nested === true || onDesktop)
     readonly property bool rowBusy: root.busyName === inst.name
     readonly property string detail: {
       var parts = []
       var ws = inst.winWorkspace !== null && inst.winWorkspace !== undefined ? inst.winWorkspace : inst.workspace
       if (ws !== null && ws !== undefined) parts.push(strings.t("row.workspace").arg(Commons.I18n.formatNumber(ws)))
       if (inst.display) parts.push(strings.t("row.display").arg(String(inst.display)))
+      if (isNative && inst.win) parts.push(strings.t("row.win").arg(String(inst.win)))
       if (inst.spot && inst.spot.length === 2) parts.push(strings.t("row.spot").arg(String(inst.spot[0])).arg(String(inst.spot[1])))
-      if (connected) parts.push(strings.t("row.connected").arg(String(inst.host || "")))
+      if (onDesktop) parts.push(running ? strings.t("row.native") : strings.t("row.nativeMissing"))
+      else if (isNative) parts.push(running ? strings.t("row.nativeOwn") : strings.t("row.nativeOff"))
+      else if (connected) parts.push(strings.t("row.connected").arg(String(inst.host || "")))
       else if (running) parts.push(strings.t("row.idle"))
       else if (!inst.loggedIn) parts.push(strings.t("row.notLoggedIn"))
       if (macroState === "running") parts.push(strings.t("row.macroRunning").arg(String(inst.macro)))
@@ -822,7 +835,7 @@ Panel {
 
     Row {
       id: rangeRow
-      visible: !!row.inst.display
+      visible: !!row.inst.display || row.onDesktop
       anchors.left: nameCol.left
       anchors.right: parent.right
       y: row.topHeight
@@ -881,7 +894,7 @@ Panel {
       }
 
       Button {
-        visible: row.running && row.inst.nested === true
+        visible: row.canGuard
         iconText: "󰈈"
         // The detail line is cut off on a crowded row; the last sighting goes
         // here instead.
@@ -896,7 +909,7 @@ Panel {
       }
 
       Button {
-        visible: row.running && row.inst.nested === true
+        visible: row.canGuard
         iconText: "󰓥"
         tooltipText: strings.t("action.levelTip")
         fontSize: Style.font.caption
@@ -909,7 +922,7 @@ Panel {
       }
 
       Button {
-        visible: row.running && row.inst.nested === true
+        visible: row.canGuard
         iconText: "󰖃"
         tooltipText: strings.t("action.followTip")
         fontSize: Style.font.caption
@@ -922,7 +935,7 @@ Panel {
       }
 
       Button {
-        visible: row.running && row.inst.nested === true
+        visible: row.canGuard
         iconText: "󰆣"
         tooltipText: strings.t("action.teachTip")
         fontSize: Style.font.caption
@@ -934,7 +947,7 @@ Panel {
       }
 
       Button {
-        visible: row.running && row.inst.nested === true
+        visible: row.canGuard
         iconText: row.inst.sound === false ? "󰖁" : "󰕾"
         tooltipText: row.inst.sound === false ? strings.t("action.soundOff") : strings.t("action.soundOn")
         fontSize: Style.font.caption
@@ -972,7 +985,7 @@ Panel {
       }
 
       Button {
-        visible: row.running
+        visible: row.running && !row.onDesktop
         iconText: "󰓛"
         tooltipText: strings.t("action.stop")
         fontSize: Style.font.caption
@@ -984,12 +997,12 @@ Panel {
       }
 
       Button {
-        visible: !row.running
+        visible: !row.running && !row.onDesktop
         iconText: "󰐊"
         tooltipText: row.inst.peer_id ? strings.t("action.connect") : strings.t("action.launch")
         fontSize: Style.font.caption
         bordered: true
-        enabled: root.hasBwrap && !row.rowBusy && root.busyName === ""
+        enabled: (root.hasBwrap || row.isNative) && !row.rowBusy && root.busyName === ""
         foreground: root.barForeground
         fontFamily: root.fontFamily
         onClicked: root.launch(row.inst)

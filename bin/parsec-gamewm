@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""A small window manager for a Windows game in its own rootful Xwayland.
+
+  parsec-gamewm DISPLAY LAUNCHER_EXE
+
+parsec-xfit's announcements are enough for Parsec, but Wine waits for a window
+manager's answers (WM_STATE, _NET_WM_STATE) before it goes on with a window. So
+this one really manages: it maps windows, gives the newest the focus, fills the
+screen with the game's own and leaves the launcher's (LAUNCHER_EXE, by process:
+Proton gives every window the same class) at its size, in the middle. The cursor and the Super keys
+are handled as in parsec-xfit, see there.
+"""
+import ctypes
+import importlib.machinery
+import importlib.util
+import os
+import sys
+import time
+
+sys.dont_write_bytecode = True
+_loader = importlib.machinery.SourceFileLoader("xfit", os.path.join(os.path.dirname(os.path.realpath(__file__)), "parsec-xfit"))
+_spec = importlib.util.spec_from_loader("xfit", _loader)
+xfit = importlib.util.module_from_spec(_spec)
+_loader.exec_module(xfit)
+X = xfit.X
+
+P, U, I, L = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long
+
+
+class Configure(ctypes.Structure):  # XConfigureEvent
+    _fields_ = [("type", I), ("serial", U), ("send_event", I), ("display", P), ("event", U), ("window", U),
+                ("x", I), ("y", I), ("width", I), ("height", I), ("border_width", I), ("above", U), ("override_redirect", I)]
+
+
+class ConfigureRequest(ctypes.Structure):
+    _fields_ = [("type", I), ("serial", U), ("send_event", I), ("display", P), ("parent", U), ("window", U),
+                ("x", I), ("y", I), ("width", I), ("height", I), ("border_width", I), ("above", U), ("detail", I), ("value_mask", U)]
+
+
+class Pair(ctypes.Structure):  # map request, map, unmap, destroy: parent (event), window
+    _fields_ = [("type", I), ("serial", U), ("send_event", I), ("display", P), ("parent", U), ("window", U)]
+
+
+class Client(ctypes.Structure):
+    _fields_ = [("type", I), ("serial", U), ("send_event", I), ("display", P), ("window", U), ("message_type", U), ("format", I), ("l", L * 5)]
+
+
+class Event(ctypes.Union):
+    _fields_ = [("type", I), ("configure", Configure), ("request", ConfigureRequest), ("pair", Pair), ("client", Client), ("pad", L * 24)]
+
+
+class Changes(ctypes.Structure):
+    _fields_ = [("x", I), ("y", I), ("width", I), ("height", I), ("border_width", I), ("sibling", U), ("stack_mode", I)]
+
+
+DESTROY, UNMAP, MAP_REQUEST, CONFIGURE, CONFIGURE_REQUEST, CLIENT = 17, 18, 20, 22, 23, 33
+STRUCTURE, SUBSTRUCTURE, REDIRECT = 1 << 17, 1 << 19, 1 << 20
+
+X.XSelectInput.argtypes = [P, U, L]
+X.XSendEvent.argtypes = [P, U, I, L, P]
+X.XConfigureWindow.argtypes = [P, U, ctypes.c_uint, P]
+X.XRaiseWindow.argtypes = X.XMapWindow.argtypes = [P, U]
+X.XNextEvent.argtypes = [P, P]
+X.XGetWMProtocols.argtypes = [P, U, P, P]
+X.XGetWindowProperty.argtypes = [P, U, U, L, L, I, U, P, P, P, P, P]
+
+
+class GameWM(xfit.FakeWM):
+    def __init__(self, dpy, launcher: bytes) -> None:
+        super().__init__(dpy)
+        self.launcher = launcher
+        self.windows: list[int] = []  # managed, the newest last
+        self.main: set[int] = set()  # those that fill the screen, however small they get
+        self.state: dict[int, list[int]] = {}
+        self.screen = (0, 0)
+        X.XSelectInput(dpy, self.root, STRUCTURE | SUBSTRUCTURE | REDIRECT)
+        r, p, n = U(), U(), ctypes.c_uint()
+        kids = ctypes.POINTER(U)()
+        if X.XQueryTree(dpy, self.root, ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n)):
+            for win in [kids[k] for k in range(n.value)]:
+                a = self.attrs(win)
+                if a and a.map_state == 2 and not a.override_redirect:
+                    self.manage(win)
+            if n.value:
+                X.XFree(kids)
+        X.XSync(dpy, 0)
+
+    def attrs(self, win: int):
+        a = xfit.XWA()
+        return a if X.XGetWindowAttributes(self.dpy, win, ctypes.byref(a)) else None
+
+    def fills(self, win: int) -> bool:
+        """The game's main window: not the launcher's, not a small dialog."""
+        if win not in self.main:
+            a = self.attrs(win)
+            if not a or a.width < 640 or a.height < 480 or self.launcher in self.program(win):
+                return False
+            self.main.add(win)
+        return True
+
+    def program(self, win: int) -> bytes:
+        """The command line of the window's process, in lower case."""
+        typ, fmt, count, left = U(), I(), U(), U()
+        data = ctypes.POINTER(U)()
+        X.XGetWindowProperty(self.dpy, win, self._atom("_NET_WM_PID"), 0, 1, 0, xfit.XA_CARDINAL,
+                             ctypes.byref(typ), ctypes.byref(fmt), ctypes.byref(count), ctypes.byref(left), ctypes.byref(data))
+        if not data:
+            return b""
+        pid = data[0] if count.value else 0
+        X.XFree(data)
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                return f.read().lower()
+        except OSError:
+            return b""
+
+    def tell(self, win: int, x: int, y: int, w: int, h: int) -> None:
+        e = Event()
+        e.configure = Configure(CONFIGURE, 0, 1, None, win, win, x, y, w, h, 0, 0, 0)
+        X.XSendEvent(self.dpy, win, 0, STRUCTURE, ctypes.byref(e))
+
+    def place(self, win: int) -> None:
+        a = self.attrs(win)
+        if not a:
+            return
+        sw, sh = self.screen
+        x, y, w, h = (0, 0, sw, sh) if self.fills(win) else (max(0, (sw - a.width) // 2), max(0, (sh - a.height) // 2), a.width, a.height)
+        if (a.x, a.y, a.width, a.height) != (x, y, w, h):
+            X.XMoveResizeWindow(self.dpy, win, x, y, w, h)
+        self.tell(win, x, y, w, h)
+
+    def manage(self, win: int) -> None:
+        self.screen = xfit.screen_size(self.dpy, self.root)
+        self._wm_state(win, 1)
+        self.place(win)
+        X.XMapWindow(self.dpy, win)
+        X.XRaiseWindow(self.dpy, win)
+        if win in self.windows:
+            self.windows.remove(win)
+        self.windows.append(win)
+        self.focus(win)
+
+    def _wm_state(self, win: int, state: int) -> None:
+        self._prop(win, "WM_STATE", self._atom("WM_STATE"), [state, 0])
+
+    def focus(self, win: int) -> None:
+        self.activate(win)
+        self._prop(self.root, "_NET_CLIENT_LIST", xfit.XA_WINDOW, self.windows or [win])
+        take = self._atom("WM_TAKE_FOCUS")
+        atoms, n = ctypes.POINTER(U)(), I()
+        if X.XGetWMProtocols(self.dpy, win, ctypes.byref(atoms), ctypes.byref(n)):
+            if take in atoms[: n.value]:
+                e = Event()
+                e.client = Client(CLIENT, 0, 1, None, win, self._atom("WM_PROTOCOLS"), 32, (L * 5)(take, 0, 0, 0, 0))
+                X.XSendEvent(self.dpy, win, 0, 0, ctypes.byref(e))
+            X.XFree(atoms)
+
+    def drop(self, win: int) -> None:
+        if win not in self.windows:
+            return
+        self.windows.remove(win)
+        self.main.discard(win)
+        self.state.pop(win, None)
+        if self.active == win:
+            self.active = 0
+            if self.windows:
+                self.focus(self.windows[-1])
+
+    def net_state(self, win: int, action: int, atoms: list[int]) -> None:
+        have = self.state.setdefault(win, [])
+        for atom in filter(None, atoms):
+            on = action == 1 or (action == 2 and atom not in have)
+            if on and atom not in have:
+                have.append(atom)
+            elif not on and atom in have:
+                have.remove(atom)
+        self._prop(win, "_NET_WM_STATE", xfit.XA_ATOM, have)
+        self.place(win)
+
+    def handle(self, e: Event) -> None:
+        if e.type == MAP_REQUEST:
+            self.manage(e.pair.window)
+        elif e.type == CONFIGURE_REQUEST:
+            r = e.request
+            if r.window in self.windows and self.fills(r.window):
+                self.place(r.window)
+                return
+            c = Changes(r.x, r.y, r.width, r.height, 0, r.above, r.detail)
+            X.XConfigureWindow(self.dpy, r.window, r.value_mask & 0x0F, ctypes.byref(c))  # x, y, width, height
+            if r.window in self.windows:
+                X.XSync(self.dpy, 0)
+                self.place(r.window)
+        elif e.type == UNMAP:
+            if e.pair.window in self.windows:
+                self._wm_state(e.pair.window, 0)
+            self.drop(e.pair.window)
+        elif e.type == DESTROY:
+            self.drop(e.pair.window)
+        elif e.type == CONFIGURE and e.configure.window == self.root:
+            self.screen = (e.configure.width, e.configure.height)
+            for win in self.windows:
+                self.place(win)
+        elif e.type == CLIENT:
+            m = e.client
+            if m.message_type == self._atom("_NET_WM_STATE"):
+                self.net_state(m.window, m.l[0], [m.l[1], m.l[2]])
+            elif m.message_type == self._atom("_NET_ACTIVE_WINDOW") and m.window in self.windows:
+                X.XRaiseWindow(self.dpy, m.window)
+                self.focus(m.window)
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        print("usage: parsec-gamewm DISPLAY LAUNCHER_EXE", file=sys.stderr)
+        return 2
+    dpy = X.XOpenDisplay(sys.argv[1].encode())
+    if not dpy:
+        print(f"cannot open {sys.argv[1]}", file=sys.stderr)
+        return 1
+    wm = GameWM(dpy, sys.argv[2].lower().encode())
+    shadow, _trap = xfit.CursorShadow(dpy), xfit.KeyTrap(dpy)  # the grabbed keys come to the loop below, which drops them
+    tick = 0
+    while True:
+        e = Event()
+        while X.XPending(dpy):
+            X.XNextEvent(dpy, ctypes.byref(e))
+            wm.handle(e)
+        if wm.active:
+            if tick % 10 == 0:
+                shadow.update(wm.active)
+            if tick % 50 == 0:
+                wm.activate(wm.active)  # the focus back, should it have got lost
+        X.XSync(dpy, 0)
+        tick += 1
+        time.sleep(0.01)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

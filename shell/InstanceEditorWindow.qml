@@ -29,9 +29,12 @@ PanelWindow {
   readonly property string originalName: adding ? "" : String(entry.name)
   readonly property bool running: !adding && entry.running === true
   property bool pendingNested: true
+  // A native entry runs no Parsec: with an X server of its own the plugin runs
+  // the game there; without, it names a game window on the desktop.
+  property bool pendingNative: false
   property string pendingMacro: ""
 
-  signal saved(string original, string name, string label, string workspace, string peer, string macro, bool nested)
+  signal saved(string original, string name, string label, string workspace, string peer, string macro, bool nested, bool nativeGame, string win, string exe)
   signal removed(string name)
   signal dismissed()
 
@@ -46,12 +49,15 @@ PanelWindow {
     labelField.text = adding ? "" : String(entry.label || "")
     workspaceField.text = adding || entry.workspace === null || entry.workspace === undefined ? "" : String(entry.workspace)
     peerField.text = adding ? "" : String(entry.peer_id || "")
+    exeField.text = adding ? "" : String(entry.exe || "")
+    winField.text = adding ? "" : String(entry.win || "")
     pendingMacro = adding ? "" : String(entry.macro || "")
     pendingNested = adding ? true : !!entry.display
+    pendingNative = adding ? false : entry.native === true
   }
   function commit() {
     saved(originalName, nameField.text.trim(), labelField.text.trim(), workspaceField.text.trim(),
-          peerField.text.trim(), pendingMacro, pendingNested)
+          peerField.text.trim(), pendingMacro, pendingNested, pendingNative, winField.text.trim(), exeField.text.trim())
   }
   function macroOptions() {
     var opts = [{ value: "", label: strings.t("editor.noMacro") }]
@@ -148,9 +154,19 @@ PanelWindow {
 
           Field {
             id: peerField
+            visible: !root.pendingNative
             width: parent.cell
             label: strings.t("editor.peer")
             hint: strings.t("editor.peerHint")
+          }
+
+          // In a native entry the peer's place is taken by the window match.
+          Field {
+            id: winField
+            visible: root.pendingNative && !root.pendingNested
+            width: parent.cell
+            label: strings.t("editor.win")
+            hint: strings.t("editor.winHint")
           }
         }
 
@@ -172,6 +188,23 @@ PanelWindow {
             fontFamily: root.fontFamily
             onChanged: function (v) { root.pendingMacro = v }
           }
+        }
+
+        Toggle {
+          width: parent.width
+          label: strings.t("editor.native")
+          description: root.pendingNative ? strings.t("editor.nativeOn") : strings.t("editor.nativeOff")
+          checked: root.pendingNative
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          onClicked: root.pendingNative = !root.pendingNative
+        }
+
+        Field {
+          id: exeField
+          visible: root.pendingNative && root.pendingNested
+          label: strings.t("editor.exe")
+          hint: strings.t("editor.exeHint")
         }
 
         Toggle {
@@ -230,6 +263,7 @@ PanelWindow {
               text: strings.t("editor.save")
               bordered: true
               enabled: !root.busy && (!root.adding || nameField.text.trim() !== "")
+                       && !(root.pendingNative && root.pendingNested && exeField.text.trim() === "")
               foreground: root.foreground
               fontFamily: root.fontFamily
               onClicked: root.commit()
