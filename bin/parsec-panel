@@ -21,7 +21,8 @@
 #   parsec-panel add key=value...        -> append an instance (name=, label=,
 #                                           workspace=, peer_id=, macro=, nested=1|0,
 #                                           native=1|0, win=<class/title substring>,
-#                                           exe=<path>, proton=<Steam's name of it>)
+#                                           exe=<path>, proton=<Steam's name of it>,
+#                                           fps=<most frames a second, 0 no limit>)
 #   parsec-panel set <name> key=value... -> change those fields of an instance
 #   parsec-panel remove <name>           -> drop it from the list (must be stopped)
 #
@@ -372,6 +373,7 @@ patch_from_args() {
       native)    [[ $val == 0 || $val == 1 ]] || fail "native must be 0 or 1" ;;
       exe)       valid_exe "$val" || fail "exe must be the full path of a Windows program (.exe)" ;;
       proton)    [[ -z $val || $val =~ ^[A-Za-z0-9][A-Za-z0-9._\ ()-]{0,63}$ ]] || fail "bad Proton name" ;;
+      fps)       [[ -z $val || $val =~ ^[0-9]{1,3}$ ]] || fail "fps must be 0-999 (0: no limit)" ;;
       win)       valid_win "$val" || fail "bad window match (up to 64 printable characters)" ;;
       range)     [[ $val =~ ^[0-9]{1,2}$ ]] || fail "range must be 0-99 (metres)" ;;
       sound)     [[ $val == 0 || $val == 1 ]] || fail "sound must be 0 or 1" ;;
@@ -388,6 +390,7 @@ apply_patch() { # entry patch display-for-nested -> entry
     . + ($p | with_entries(select(.key | IN("nested", "native") | not)))
     | (if ($p.workspace // null) != null then .workspace = (if $p.workspace == "" then null else ($p.workspace | tonumber) end) else . end)
     | (if ($p.range // null) != null then .range = ($p.range | tonumber) else . end)
+    | (if ($p.fps // null) != null then .fps = (if $p.fps == "" then null else ($p.fps | tonumber) end) else . end)
     | (if ($p.sound // null) != null then .sound = ($p.sound == "1") else . end)
     | (if ($p.nested // null) != null then (if $p.nested == "1" then .display = $disp else del(.display) end) else . end)
     | (if ($p.native // null) != null then (if $p.native == "1" then .native = true else del(.native) end) else . end)

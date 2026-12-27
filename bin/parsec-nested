@@ -70,6 +70,12 @@ if [[ -n $exe ]]; then
   for need in "$exe" "$tool/proton" "$runtime"; do
     [[ -e $need ]] || { notify-send -a Parsec "$name" "Brak pliku: $need" || true; echo "missing: $need" >&2; exit 1; }
   done
+  # Without a limit a game draws all it can (360 frames a second measured) and
+  # heats the machine for pictures nobody sees; "fps" of the entry, 0 for none.
+  fps=$(jq -r --arg n "$name" 'first(.[] | select(.name == $n) | .fps) // 60' "$HOME/.config/parsec-multi/instances.json")
+  [[ $fps =~ ^[0-9]{1,3}$ ]] || fps=60
+  export DXVK_FRAME_RATE=$fps VKD3D_FRAME_RATE=$fps
+  export DXVK_CONFIG="${DXVK_CONFIG:+$DXVK_CONFIG;}d3d9.maxFrameRate = $fps;dxgi.maxFrameRate = $fps"
   mkdir -p "$dir"
   wineserver=$tool/files/bin/wineserver
   # Before the game: Wine asks for a window manager once, as it starts.

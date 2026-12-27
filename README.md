@@ -91,6 +91,7 @@ editor writes it for you. The fields:
 | `native` | `true`: no Parsec at all, a game running on this desktop (see [Native games](#native-games)). |
 | `exe` | For a native game with its own X server: full path of the Windows program to run, usually the launcher. |
 | `proton` | Steam's name of the Proton to run it with (default `Proton 11.0`). |
+| `fps` | For a native game with its own X server: the most frames a second it draws (default 60, `0` for no limit). Lower is cooler: `parsec-panel set NAME fps=30`. Takes effect on the next launch. |
 | `win` | For a native game on the desktop: part of its window's class or title, e.g. `client.exe`. Empty: the window on `workspace`. |
 
 Each new instance asks for a Parsec login once; the session is then remembered

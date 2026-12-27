@@ -146,7 +146,7 @@ SKILL_CHECK = 0.9  # s after it for the MP bar to show the cost (the stream lags
 BAR_LOWEST = 0  # px below the crosshair: mobs' bars stand above it, what is lower is the HUD
 BAR_NEAR = 500  # px: a mob's HP bar this near is worth turning to
 SCAN_ASYNC = True  # the search for mobs in a process of its own
-SCAN_EVERY = 0.05  # s between two pictures for one of the searches: no core kept busy for nothing
+SCAN_EVERY = 0.1  # s between two pictures for one of the searches: no core kept busy for nothing (four searches; at 0.05 they never rested)
 SCAN_BYTES = 3840 * 2160 * 3  # the largest picture it takes
 HEAL_AT = 0.6  # of the HP: below this, with a mob in front, the skill on key 3 drains it
 MIMIC_HEAL_AT = 0.35  # on a Mimic only this low: spent on them, the skill was resting when the Gamekeeper came ("Cannot use yet", vm2 17:40, 4.12)
@@ -227,6 +227,9 @@ POS_LOST_WARN = 60.0  # s without a sure reading of the coordinates, macro on: a
 CAUSE_PL = {"player": "gracz", "keeper": "Gamekeeper", "mimic": "Mimiki"}
 DEATHS_WINDOW = 300.0  # s: a second death within this at the spot is a notification (players camped it: Spade, CoronA, MaarrK)
 SPOT_MOVED = 25.0  # units: a spot saved this far from the last one is a notification (misread spots 80-200 units off were walked back to)
+PACE_FAST = 0.033  # s from one look to the next: after the Gamekeeper, walking, shot at
+PACE_WORK = 0.05  # at the spot, the macro hitting
+PACE_IDLE = 0.2  # the macro off, or dead, or the macro alone: to see a start or a death
 LIVE_EVERY = 1.0  # s between writes of what it is doing, for the panel
 STATS_SAME = 15.0  # units: a macro started this near the spot, after a death, keeps the count
 BACK_WAIT = 4.0  # s since the Gamekeeper was last seen before it walks back to the spot
@@ -550,6 +553,8 @@ def _resize(img: np.ndarray, w: int, h: int) -> np.ndarray:
     """Each pixel taken from the nearest one: 5 ms a frame. Smooth (bilinear)
     took 85-105 ms in numpy, a frame rate of 15 down to 5."""
     sh, sw = img.shape[:2]
+    if (sw, sh) == (w, h):
+        return img
     key = (sw, sh, w, h)
     if key not in _RESIZE:
         _RESIZE[key] = (np.minimum(((np.arange(h) + 0.5) * sh / h).astype(np.intp), sh - 1),
@@ -606,29 +611,49 @@ def game_rect(w: int, h: int) -> tuple[int, int, int, int]:
     return 0, (h - gh) // 2, w, gh
 
 
+MASK_ROWS = 40  # rows of the picture masked at a time: they stay in the processor's cache
+
+
+def masked(rgb: np.ndarray, cheap, exact) -> np.ndarray:
+    """A mask of the picture's pixels in two goes: cheap(r, g, b) in bytes on
+    all of them, exact(r, g, b) in whole numbers on the few that pass it."""
+    out = np.empty(rgb.shape[:2], bool)
+    for y in range(0, rgb.shape[0], MASK_ROWS):
+        part = rgb[y : y + MASK_ROWS]
+        r, g, b = part[..., 0].copy(), part[..., 1].copy(), part[..., 2].copy()  # each colour in one piece: compared many at a time
+        m = cheap(r, g, b)
+        at = np.flatnonzero(m)
+        if len(at):
+            m.ravel()[at] = exact(r.ravel()[at].astype(np.int32), g.ravel()[at].astype(np.int32), b.ravel()[at].astype(np.int32))
+        out[y : y + MASK_ROWS] = m
+    return out
+
+
+def dull(hi: np.ndarray) -> np.ndarray:
+    """In bytes: a darkest channel over this (5/8 of the brightest) is less
+    than SAT_MIN of colour, whatever the rounding."""
+    return hi - (hi >> 2) - (hi >> 3)
+
+
 def blue_mask(rgb: np.ndarray) -> np.ndarray:
-    # Looked for in every frame, so in two goes: few pixels pass the cheap test.
-    mask = (rgb[:, :, 2] >= rgb[:, :, 1]) & (rgb[:, :, 1] >= rgb[:, :, 0]) & (rgb[:, :, 2] >= VAL_MIN)
-    ys, xs = np.nonzero(mask)
-    px = rgb[ys, xs].astype(np.int32)
-    r, g, b = px[:, 0], px[:, 1], px[:, 2]
-    d = b - r
-    gr = g - r
-    mask[ys, xs] = (d * 100 >= SAT_MIN * 100 * b) & (gr * 1000 >= int(HUE_LO * 1000) * d) & (gr * 1000 <= int(HUE_HI * 1000) * d)
-    return mask
+    def exact(r, g, b):
+        d, gr = b - r, g - r
+        return (d * 100 >= SAT_MIN * 100 * b) & (gr * 1000 >= int(HUE_LO * 1000) * d) & (gr * 1000 <= int(HUE_HI * 1000) * d)
+
+    return masked(rgb, lambda r, g, b: (b >= g) & (g >= r) & (b >= VAL_MIN) & (r <= dull(b)), exact)
 
 
 def yellow_mask(rgb: np.ndarray) -> np.ndarray:
     """Yellow name plates (Mimic): hue about 50-68, red and green close, blue low."""
-    # In two goes, as in blue_mask.
-    mask = (rgb[:, :, 0] >= VAL_MIN) | (rgb[:, :, 1] >= VAL_MIN)
-    mask &= (rgb[:, :, 2] < rgb[:, :, 0]) & (rgb[:, :, 2] < rgb[:, :, 1])
-    ys, xs = np.nonzero(mask)
-    px = rgb[ys, xs].astype(np.int32)
-    r, g, b = px[:, 0], px[:, 1], px[:, 2]
-    hi, lo = np.maximum(r, g), np.minimum(r, g)
-    mask[ys, xs] = ((hi - b) * 100 >= SAT_MIN * 100 * hi) & ((lo - b) * 100 >= 83 * (hi - b))
-    return mask
+    def cheap(r, g, b):
+        hi, lo = np.maximum(r, g), np.minimum(r, g)
+        return (hi >= VAL_MIN) & (b < lo) & (b <= dull(hi))
+
+    def exact(r, g, b):
+        hi, lo = np.maximum(r, g), np.minimum(r, g)
+        return ((hi - b) * 100 >= SAT_MIN * 100 * hi) & ((lo - b) * 100 >= 83 * (hi - b))
+
+    return masked(rgb, cheap, exact)
 
 
 def hues(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -647,31 +672,42 @@ def saturated(mx: np.ndarray, mn: np.ndarray) -> np.ndarray:
     return (mx >= VAL_MIN) & ((mx - mn) * 100 >= int(SAT_MIN * 100) * mx)
 
 
-def hue_field(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Per pixel, in integers: whether it has a strong colour, hue times
-    chroma (hd, degrees times max - min) and chroma. Hue proper would need
-    a division per pixel; hd compares against hue * chroma just as well."""
-    px = rgb.astype(np.int32)
-    r, g, b = px[..., 0], px[..., 1], px[..., 2]
-    mx = np.maximum(np.maximum(r, g), b)
-    mn = np.minimum(np.minimum(r, g), b)
-    d = mx - mn
-    hd = np.where(r == mx, 60 * (g - b), np.where(g == mx, 120 * d + 60 * (b - r), 240 * d + 60 * (r - g)))
-    hd = np.where(hd < 0, hd + 360 * d, hd)
+def hue_field(rgb: np.ndarray) -> list:
+    """What the masks of taught names are made from: the places (flat) of a
+    strong colour, their hue times chroma (hd, degrees times max - min) and
+    chroma, then chroma and brightest channel of every pixel. Hue proper would
+    need a division per pixel; hd compares against hue * chroma just as well."""
+    d, mx = np.empty(rgb.shape[:2], np.uint8), np.empty(rgb.shape[:2], np.uint8)
+    ats, hds, ds = [], [], []
+    for y in range(0, rgb.shape[0], MASK_ROWS):
+        part = rgb[y : y + MASK_ROWS]
+        r, g, b = part[..., 0].copy(), part[..., 1].copy(), part[..., 2].copy()
+        hi = np.maximum(np.maximum(r, g), b)
+        lo = np.minimum(np.minimum(r, g), b)
+        d[y : y + MASK_ROWS], mx[y : y + MASK_ROWS] = hi - lo, hi
+        at = np.flatnonzero((hi >= VAL_MIN) & (lo <= dull(hi)))
+        r, g, b, hi, lo = (c.ravel()[at].astype(np.int32) for c in (r, g, b, hi, lo))
+        c = hi - lo
+        hd = np.where(r == hi, 60 * (g - b), np.where(g == hi, 120 * c + 60 * (b - r), 240 * c + 60 * (r - g)))
+        hd = np.where(hd < 0, hd + 360 * c, hd)
+        sat = saturated(hi, lo)
+        ats.append(at[sat] + y * rgb.shape[1])
+        hds.append(hd[sat])
+        ds.append(c[sat])
     # The stand-out mask (stands_out) is costly and wanted rarely: made on demand.
-    return [saturated(mx, mn), hd, d, mx, None]
+    return [np.concatenate(ats), np.concatenate(hds), np.concatenate(ds), d, mx, None]
 
 
 def stands_out(field: list) -> np.ndarray:
     """Text stands out from what is around it: brighter than the mean of a
     window about a name's height. Sand or hide of the name's colour is not."""
-    if field[4] is None:
-        mx, win = field[3], 15
+    if field[5] is None:
+        mx, win = field[4].astype(np.int32), 15
         pad = np.pad(mx, ((win // 2 + 1, win // 2), (win // 2 + 1, win // 2)), mode="edge")
         ii = pad.cumsum(0, dtype=np.int64).cumsum(1, dtype=np.int64)
         around = ii[win:, win:] - ii[:-win, win:] - ii[win:, :-win] + ii[:-win, :-win]
-        field[4] = mx.astype(np.int64) * (win * win) - around >= TEXT_POP * win * win
-    return field[4]
+        field[5] = mx.astype(np.int64) * (win * win) - around >= TEXT_POP * win * win
+    return field[5]
 
 
 def leader_angle(dx: float, dy: float) -> float:
@@ -698,7 +734,7 @@ def white_mask(field: list) -> np.ndarray:
     """Letters of a white name (a player's, over his head): bright, about
     colourless, and brighter than what is around them, or every lit cloud
     and sunny patch of ground would count."""
-    _, _, d, mx, _ = field
+    _, _, _, d, mx, _ = field
     return (mx >= WHITE_LIT) & (d <= WHITE_CHROMA) & stands_out(field)
 
 
@@ -710,14 +746,16 @@ def name_mask(game: np.ndarray, hue: float | str, field: list) -> tuple[np.ndarr
 
 
 def hue_mask(rgb: np.ndarray, hue: float, tol: float = MOB_HUE_TOL, field: tuple | None = None) -> np.ndarray:
-    sat, hd, d, _, _ = field if field is not None else hue_field(rgb)
+    at, hd, d, _, _, _ = field if field is not None else hue_field(rgb)
     lo, hi = hue - tol, hue + tol
     sel = (hd >= lo * d) & (hd <= hi * d)
     if lo < 0:
         sel |= hd >= (lo + 360) * d
     if hi > 360:
         sel |= hd <= (hi - 360) * d
-    return sat & sel
+    m = np.zeros(rgb.shape[:2], bool)
+    m.ravel()[at[sel]] = True
+    return m
 
 
 def mob_mask(rgb: np.ndarray, hue: float, field: tuple) -> tuple[np.ndarray, bool]:
@@ -746,8 +784,10 @@ def bar_zone(m: np.ndarray) -> np.ndarray:
     if m.shape[1] < n:
         return out
     # Most of the picture has no such line: work on the rows that do.
-    c = np.pad(m.astype(np.int32).cumsum(axis=1), ((0, 0), (1, 0)))
-    rows = np.nonzero(((c[:, n:] - c[:, :-n]) == n).any(axis=1))[0]
+    rows = np.nonzero(np.count_nonzero(m, axis=1) >= n)[0]
+    if len(rows) < 3:
+        return out
+    rows = rows[long_runs(m[rows], n).any(axis=1)]
     if len(rows) < 3:
         return out
     y0, y1 = max(int(rows[0]) - 4, 0), min(int(rows[-1]) + 4, m.shape[0])
@@ -768,17 +808,30 @@ def bar_zone(m: np.ndarray) -> np.ndarray:
     return out
 
 
-def long_runs(m: np.ndarray, n: int) -> np.ndarray:
-    """Pixels in horizontal runs of at least n set pixels."""
-    w = m.shape[1]
-    if w < n:
+def long_runs(m: np.ndarray, n: int, axis: int = 1) -> np.ndarray:
+    """Pixels in horizontal runs of at least n set pixels (axis 0: upright).
+    By doubling: a run of 8 is two of 4 side by side. Ten times the speed of
+    counting along each row."""
+    size = m.shape[axis]
+    if size < n:
         return np.zeros_like(m)
-    c = np.pad(m.astype(np.int32).cumsum(axis=1), ((0, 0), (1, 0)))
-    full = (c[:, n:] - c[:, :-n]) == n  # a run of n starts here
-    f = np.pad(full.astype(np.int32).cumsum(axis=1), ((0, 0), (1, 0)))
-    x = np.arange(w)
-    lo, hi = np.clip(x - n + 1, 0, w - n + 1), np.clip(x + 1, 0, w - n + 1)
-    return (f[:, hi] - f[:, lo]) > 0
+
+    def cut(a, b):
+        return (slice(None), slice(a, b)) if axis else slice(a, b)
+
+    out = m.copy(order="C")
+    have = 1
+    while have < n:  # a run of n starts here
+        s = min(have, n - have)
+        out[cut(0, size - s)] &= out[cut(s, size)]
+        have += s
+    out[cut(size - n + 1, size)] = False
+    have = 1
+    while have < n:  # and all of its pixels
+        s = min(have, n - have)
+        out[cut(s, size)] |= out[cut(0, size - s)]
+        have += s
+    return out
 
 
 def plate_colour(rgb: np.ndarray, mask: np.ndarray) -> tuple[float, int, list[int]]:
@@ -829,7 +882,8 @@ def text_plates(game: np.ndarray, mask: np.ndarray, scale: float, width: tuple[f
 
     cell = max(2, round(CELL * scale))
     ch, cw = gh // cell, gw // cell
-    counts = mask[: ch * cell, : cw * cell].reshape(ch, cell, cw, cell).sum(axis=(1, 3))
+    ys, xs = np.nonzero(mask[: ch * cell, : cw * cell])
+    counts = np.bincount(ys // cell * cw + xs // cell, minlength=ch * cw).reshape(ch, cw)
     active = set(map(tuple, np.argwhere(counts >= 2).tolist()))
     plates = []
     while active:
@@ -1829,7 +1883,12 @@ def _coord_line(sub: np.ndarray, mx: np.ndarray, mn: np.ndarray, neutral: np.nda
     the box, top and bottom row of the text, column of the comma."""
     # The whole box around the patch found (a larger HUD makes it larger):
     # rows and columns with no colour, partly dark (its grey rim is not).
-    dark = mx < 60
+    # Only what it can grow to: the whole search box for each of the patches
+    # was most of a reading.
+    cy, cx = max(by - bh, 0), max(bx - bw // 2, 0)
+    near = (slice(cy, by + 2 * bh), slice(cx, bx + bw + bw // 2))
+    mn, neutral, dark = mn[near], neutral[near], mx[near] < 60
+    by, bx = by - cy, bx - cx
 
     def grow(lo: int, hi: int, n: int, most: int, ok) -> tuple[int, int]:
         lim_lo, lim_hi = max(lo - most, 0), min(hi + most, n)
@@ -1839,8 +1898,8 @@ def _coord_line(sub: np.ndarray, mx: np.ndarray, mn: np.ndarray, neutral: np.nda
             hi += 1
         return lo, hi
 
-    ya, yb = grow(by, by + bh, sub.shape[0], bh, lambda r: neutral[r, bx : bx + bw].mean() >= 0.95 and dark[r, bx : bx + bw].mean() >= 0.3)
-    xa, xb = grow(bx, bx + bw, sub.shape[1], bw // 2, lambda c: neutral[ya:yb, c].mean() >= 0.95 and dark[ya:yb, c].mean() >= 0.3)
+    ya, yb = grow(by, by + bh, neutral.shape[0], bh, lambda r: neutral[r, bx : bx + bw].mean() >= 0.95 and dark[r, bx : bx + bw].mean() >= 0.3)
+    xa, xb = grow(bx, bx + bw, neutral.shape[1], bw // 2, lambda c: neutral[ya:yb, c].mean() >= 0.95 and dark[ya:yb, c].mean() >= 0.3)
     gray = np.where(neutral, mn, 0)[ya:yb, xa:xb]
     ink = gray >= 100
     # Text rows: the comma's foot below the line has only a pixel or two.
@@ -2046,7 +2105,9 @@ def _read_coords_in(rgb: np.ndarray, box: tuple[float, float, float, float], nea
     bw, bh = round(50 * gh / 1080), round(11 * gh / 1080)
 
     def share(m: np.ndarray) -> np.ndarray:
-        ii = np.pad(m.astype(np.int32).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+        ii = np.zeros((m.shape[0] + 1, m.shape[1] + 1), np.int32)
+        np.cumsum(m, axis=1, dtype=np.int32, out=ii[1:, 1:])
+        np.cumsum(ii[1:, 1:], axis=0, out=ii[1:, 1:])
         return (ii[bh:, bw:] - ii[:-bh, bw:] - ii[bh:, :-bw] + ii[:-bh, :-bw]) / (bw * bh)
 
     white = share(neutral & (mn >= 110))
@@ -2269,7 +2330,7 @@ def tall_strokes(m: np.ndarray, scale: float) -> np.ndarray:
     """Pixels of thin upright strokes: damage numbers stand some 22 px tall at
     1080p, lines thin; a name's letters are half that, a patch of colour wide."""
     thin = m & ~long_runs(m, max(8, round(13 * scale)))
-    return long_runs(thin.T, max(7, round(11 * scale))).T
+    return long_runs(thin, max(7, round(11 * scale)), 0)
 
 
 def fight_numbers(rgb: np.ndarray, white_prev: np.ndarray | None) -> tuple[bool, np.ndarray]:
@@ -2279,9 +2340,9 @@ def fight_numbers(rgb: np.ndarray, white_prev: np.ndarray | None) -> tuple[bool,
     h, w, _ = rgb.shape
     gx, gy, gw, gh = game_rect(w, h)
     s, cx, cy = gh / 1080, gx + gw // 2, gy + gh // 2
-    z = rgb[max(gy, cy - round(420 * s)) : cy + round(230 * s), cx - round(460 * s) : cx + round(460 * s)].astype(np.int16)
-    r, g, b = z[..., 0], z[..., 1], z[..., 2]
-    yellow = (r >= 100) & (g >= 80) & (g <= r) & (b * 2 <= r) & (g * 10 >= r * 6)
+    z = rgb[max(gy, cy - round(420 * s)) : cy + round(230 * s), cx - round(460 * s) : cx + round(460 * s)]
+    r, g, b = z[..., 0].copy(), z[..., 1].copy(), z[..., 2].copy()
+    yellow = (r >= 100) & (g >= 80) & (g <= r) & (b <= r >> 1) & (g.astype(np.uint16) * 10 >= r.astype(np.uint16) * 6)
     mn = np.minimum(np.minimum(r, g), b)
     white = tall_strokes((mn >= 165) & (np.maximum(np.maximum(r, g), b) - mn <= 45), s)
     seen = int(tall_strokes(yellow, s).sum()) >= NUMBERS_MIN
@@ -3044,6 +3105,15 @@ class Follower:
             os.replace(path + ".tmp", path)
         except OSError:
             pass
+
+    def pace(self) -> float:
+        """Seconds from one look to the next. As fast as it can go it held a
+        whole core all day, also with the macro off and nothing to do."""
+        if self.mode == "macro" or self.dead or (self.mode != "follow" and not self.macro_on and self.returning is None):
+            return PACE_IDLE
+        if self.mode == "follow" or self.chasing or self.returning is not None or self.walking is not None or time.time() - self.shot_at < SHOT_REST:
+            return PACE_FAST
+        return PACE_WORK
 
     # ------------------------------------------------------------- looking
 
@@ -4078,9 +4148,6 @@ def main() -> int:
             WINDOW.watch()  # after the fork too
         follower.player = player = MacroPlayer(display, instance)
     if follower:
-        # The macro alone needs only to see a death: a few frames a second.
-        interval = 0.2 if mode == "macro" else min(interval, 0.033)
-
         def quit_(*_: object) -> None:
             player.close()  # its buttons and keys up
             follower.inp.release()  # never leave W held down
@@ -4133,7 +4200,7 @@ def main() -> int:
         elif last_seen and t - last_seen > 5 and last_seen > last_snap - 10:
             print(json.dumps({"event": "gone", "time": time.strftime("%H:%M:%S")}), flush=True)
             last_seen = 0.0
-        time.sleep(max(0.0, interval - (time.time() - t)))
+        time.sleep(max(0.0, (follower.pace() if follower else interval) - (time.time() - t)))
     log("window-gone")
     if follower:
         player.set_on(False)
