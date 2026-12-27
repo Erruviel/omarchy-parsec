@@ -91,7 +91,7 @@ editor writes it for you. The fields:
 | `native` | `true`: no Parsec at all, a game running on this desktop (see [Native games](#native-games)). |
 | `exe` | For a native game with its own X server: full path of the Windows program to run, usually the launcher. |
 | `proton` | Steam's name of the Proton to run it with (default `Proton 11.0`). |
-| `fps` | For a native game with its own X server: the most frames a second it draws (default 60, `0` for no limit). Lower is cooler: `parsec-panel set NAME fps=30`. Takes effect on the next launch. |
+| `fps` | For a native game with its own X server: the most frames a second it draws (default 144, `0` for no limit). Lower is cooler, but the game fades mobs in by the frame (some 200) and shows their names only then: at 60 the guard sees the Gamekeeper about 3 s late, at 15 never. Leave the game's own limit and vsync off. Takes effect on the next launch. |
 | `win` | For a native game on the desktop: part of its window's class or title, e.g. `client.exe`. Empty: the window on `workspace`. |
 
 Each new instance asks for a Parsec login once; the session is then remembered
@@ -339,7 +339,7 @@ screenshot. Needs numpy: `sudo pacman -S python-numpy`, or run it as
 -- Hyprland sends none to windows on hidden workspaces: Parsec inside would
 -- stall at ~1 fps (its macro with it) whenever you look elsewhere.
 o.window({ class = "org.freedesktop.Xwayland", title = "^Xwayland on :[0-9]+.*$" }, { render_unfocused = true })
-hl.config({ misc = { render_unfocused_fps = 60 } })
+hl.config({ misc = { render_unfocused_fps = 144 } })
 ```
 
 `~/.config/hypr/bindings.lua` (`parsec-setup keys` adds these):

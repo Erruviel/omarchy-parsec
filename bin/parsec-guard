@@ -73,6 +73,7 @@ EXCLUDE = (
 )
 CELL = 6  # px per clustering cell at 1080p
 BACKGROUND_MAX = 110  # mean brightness around a name in the game world
+SNOW_TINT = (-45, 8)  # red less blue of bright ground that is still snow (parchment is yellow, the sky far bluer)
 NAME_WIDTH = (50, 68)  # "Gamekeeper", px at 1080p (measured 57-60 before the game's new UI)
 MIMIC_WIDTH = (20, 33)  # "Mimic", px at 1080p (measured 23-25, since December 2026 29-31, through Parsec and here alike)
 
@@ -931,7 +932,13 @@ def text_plates(game: np.ndarray, mask: np.ndarray, scale: float, width: tuple[f
         box = (slice(max(y - 3, 0), y + h + 3), slice(max(x - 3, 0), x + w + 3))
         around = game[box].max(axis=2)[~mask[box]]
         if dark_ground and around.size and float(around.mean()) > BACKGROUND_MAX:
-            continue
+            # Snow is as bright as parchment, but grey: the Gamekeeper's name was
+            # thrown away over it just as he came near, and the character stood
+            # 370 px off hitting the air (pote2 27.12, 17:45).
+            ground = game[box][~mask[box]].astype(np.int32)
+            # The median: his HP bar, a red line right under the name, is no ground.
+            if not SNOW_TINT[0] <= float(np.median(ground[:, 0] - ground[:, 2])) <= SNOW_TINT[1]:
+                continue
         # Exact extent of the lit pixels (the cells round it up).
         ys_, xs_ = np.nonzero(mask[y : y + h, x : x + w])
         x, y = x + int(xs_.min()), y + int(ys_.min())

@@ -72,8 +72,11 @@ if [[ -n $exe ]]; then
   done
   # Without a limit a game draws all it can (360 frames a second measured) and
   # heats the machine for pictures nobody sees; "fps" of the entry, 0 for none.
-  fps=$(jq -r --arg n "$name" 'first(.[] | select(.name == $n) | .fps) // 60' "$HOME/.config/parsec-multi/instances.json")
-  [[ $fps =~ ^[0-9]{1,3}$ ]] || fps=60
+  # Not much lower: the game fades a mob in by the frame, some 200 of them, and
+  # shows no name until then. At 15 the guard never knew the Gamekeeper, at 60
+  # he would shoot first (pote2 27.12).
+  fps=$(jq -r --arg n "$name" 'first(.[] | select(.name == $n) | .fps) // 144' "$HOME/.config/parsec-multi/instances.json")
+  [[ $fps =~ ^[0-9]{1,3}$ ]] || fps=144
   export DXVK_FRAME_RATE=$fps VKD3D_FRAME_RATE=$fps
   export DXVK_CONFIG="${DXVK_CONFIG:+$DXVK_CONFIG;}d3d9.maxFrameRate = $fps;dxgi.maxFrameRate = $fps"
   mkdir -p "$dir"

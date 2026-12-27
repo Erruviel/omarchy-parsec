@@ -114,6 +114,11 @@ keys() {
     printf '\n-- Parsec instances in their own Xwayland (omarchy-parsec): keep drawing unfocused.\no.window({ class = "org.freedesktop.Xwayland", title = "^Xwayland on :[0-9]+.*$" }, { render_unfocused = true })\n' >>"$main"
     echo "   window rule for Xwayland on :N"
   fi
+  # Hyprland's own 15 a second is what an unfocused game with vsync then runs at.
+  if ! grep -qs 'render_unfocused_fps' "$HOME"/.config/hypr/*.lua; then
+    printf '\n-- omarchy-parsec: unfocused instances drawn at full speed, or the guard sees mobs too late.\nhl.config({ misc = { render_unfocused_fps = 144 } })\n' >>"$main"
+    echo "   render_unfocused_fps = 144"
+  fi
   ((added)) || echo "   hotkeys already there"
   hyprctl reload >/dev/null 2>&1 || true
   local errors
