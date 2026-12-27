@@ -339,7 +339,7 @@ screenshot. Needs numpy: `sudo pacman -S python-numpy`, or run it as
 -- Hyprland sends none to windows on hidden workspaces: Parsec inside would
 -- stall at ~1 fps (its macro with it) whenever you look elsewhere.
 o.window({ class = "org.freedesktop.Xwayland", title = "^Xwayland on :[0-9]+.*$" }, { render_unfocused = true })
-hl.config({ misc = { render_unfocused_fps = 144 } })
+hl.config({ misc = { render_unfocused_fps = 120 } })
 ```
 
 `~/.config/hypr/bindings.lua` (`parsec-setup keys` adds these):

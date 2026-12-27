@@ -115,9 +115,10 @@ keys() {
     echo "   window rule for Xwayland on :N"
   fi
   # Hyprland's own 15 a second is what an unfocused game with vsync then runs at.
+  # 120 is the most it takes.
   if ! grep -qs 'render_unfocused_fps' "$HOME"/.config/hypr/*.lua; then
-    printf '\n-- omarchy-parsec: unfocused instances drawn at full speed, or the guard sees mobs too late.\nhl.config({ misc = { render_unfocused_fps = 144 } })\n' >>"$main"
-    echo "   render_unfocused_fps = 144"
+    printf '\n-- omarchy-parsec: unfocused instances drawn at full speed, or the guard sees mobs too late.\nhl.config({ misc = { render_unfocused_fps = 120 } })\n' >>"$main"
+    echo "   render_unfocused_fps = 120"
   fi
   ((added)) || echo "   hotkeys already there"
   hyprctl reload >/dev/null 2>&1 || true
