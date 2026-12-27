@@ -2619,7 +2619,12 @@ class Follower:
     def update_position(self, rgb: np.ndarray, now: float) -> None:
         """Knowing the place, the number near it that fits; else, or when that
         fails, a strong plain reading, the same place three times running."""
-        if now - self.pos_read < (0.4 if COORD_AT else 2.0):  # the search of the whole picture is slow
+        # The search of the whole picture is slow: in a native game's bold digits
+        # 110-330 ms a reading, two of them every 0.4 s took most of each
+        # frame, and the guard saw 3 frames a second in a fight (POTE1 27.12).
+        # Often only while it moves; standing at the spot, now and then.
+        moving = self.returning is not None or self.walking is not None
+        if now - self.pos_read < (0.4 if COORD_AT and moving else 2.0):
             return
         self.pos_read = now
         self.reads[0] += 1
