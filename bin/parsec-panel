@@ -317,7 +317,9 @@ status() {
           spot: $stats.spot,
           live: (if ($guards[$gkey] // "") != "" then $live else null end),
           loggedIn: ($loggedin == "1"),
-          running: ($pid != "" or ($e.native == true and ($w.address // "") != "")),
+          # Its window is enough, whatever the entry says: with "native" gone from
+          # it a running game lost all its buttons, the stop one too.
+          running: ($pid != "" or ($w.address // "") != ""),
           pid: ($pid | if . == "" then null else tonumber end),
           connected: ($conn == 1),
           host: $host,

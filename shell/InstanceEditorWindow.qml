@@ -56,6 +56,7 @@ PanelWindow {
     pendingNative = adding ? false : entry.native === true
   }
   function commit() {
+    if (!seeded) return
     saved(originalName, nameField.text.trim(), labelField.text.trim(), workspaceField.text.trim(),
           peerField.text.trim(), pendingMacro, pendingNested, pendingNative, winField.text.trim(), exeField.text.trim())
   }
@@ -67,7 +68,9 @@ PanelWindow {
 
   onOpenChanged: {
     if (open) {
-      trySeed()
+      // Not at once: "open" changes before "entry" does, and fields filled from
+      // the empty entry would wipe the instance (native, exe...) on save.
+      Qt.callLater(trySeed)
       Qt.callLater(function () { if (root.open) (root.adding ? nameField : labelField).forceActiveFocus() })
     } else {
       seeded = false
