@@ -239,7 +239,11 @@ per instance:
   one at a time, facing it before walking in. In reach it stands and watches
   the damage numbers: while white or yellow ones show it stays put. With none
   for 3 s it steps closer (`no-damage`), twice; after 9 s it leaves that mob
-  alone for a minute (a wall, a rock). With nothing left in view it looks all
+  alone for a minute (a wall, a rock). Only mobs it can hit from inside the
+  range are hunted, and a run stops at its edge. Something in the way it goes
+  round, one side then the other (`aside`); a mob it still cannot get to is
+  left alone for a minute too (`leave`). Without the coordinates it does not
+  run: it hits what is in reach until they can be read again. With nothing left in view it looks all
   round once for leftovers, walks back to where the macro was started, and
   there waits for the respawn with a look round every so often. Mimics are
   ignored. The Gamekeeper is not, in this mode either: it looks round for him
@@ -269,6 +273,8 @@ an orange name) only pixels brighter than their surround count, and the
 character's own body under the crosshair is skipped; check the thumbnail,
 and Forget and teach again if it shows the wrong thing. Taught mobs are
 shared by all instances.
+Grey names (mobs far below the character's level) are found by their very
+letters, black rim and all, also half hidden or written over one another.
 
 **Follow** (the walking figure in the panel, `F6`) runs after a character of
 yours by the name over its head; the game has no follow of its own. Teach the

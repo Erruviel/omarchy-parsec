@@ -98,6 +98,15 @@ FOLLOW_GAP = 35  # px past the taught distance before it walks after the leader 
 FOLLOW_LOOK = 2.5  # s the leader may be out of sight before it looks round for him
 FOLLOW_LOOK_EVERY = 8.0  # s between such looks while he stays lost
 FOLLOW_TELL = 30.0  # s lost before a notification says so
+GREY_LOOKS = ((100, 40), (85, 50))  # a grey name's letters (a mob far below the character's level) are at least this bright, their black rim at most this: drawn sharp (letters 100-162), and in a game stretched to its window, blurred. Taught with whichever shows it
+GREY_SHARP = 110  # so many of a name's pixels in the sharp look (150 for "Lv. 85 Gnoll Warrior"; blurred 40-70)
+GREY_CHROMA = 32  # and this colourless
+GREY_WHITE = 180  # brighter than this it is a player's name, the game's own panels, or sunny snow
+GREY_EXCLUDE = (0.84, 0.17, 1.0, 0.48)  # the whole quest tracker: small bold text on black, all it was ever taken for
+GREY_SHAPE_MIN = 0.72  # of the taught letters' pixels found in place
+GREY_SURE = 0.9  # so many of them: it is the name, whatever else is written over it
+GREY_FIT = 0.7  # else so much of what is written there has to be the name's (the quest tracker's bold text fits any name to 0.84)
+MOB_BODY = 200  # px at 1080p from a mob's name at which its body may be what stopped the character: a big one's name is far over it
 MOB_HUE_TOL = 8  # degrees of hue either side of the taught name's (14 lets yellow-green grass in)
 MOB_WIDTH_TOL = 0.14  # of the taught width
 MOB_SHAPE_MIN = 0.55  # correlation of the text shape with the taught one
@@ -206,7 +215,6 @@ PX_PER_M = 38  # px at 1080p per metre on the ground, from above
 COORD_SPOT_MIN = 0.85  # fit of the plain reading a spot is saved with (right ones 0.87-0.92)
 COORD_START_MIN = 0.7  # fit of a plain reading good enough for the spot when a chase starts before anything surer (vm2 09:26: 0.75, the spot then saved 28 units off, where the chase got to)
 COORD_NEAR_MIN = 0.64  # fit of a number near the last position (right ones 0.82+, none else over 0.61)
-RANGE_MARGIN = 8.0  # units short of the range that walking stops
 COORD_MAX = 4500  # no coordinate seen so far passed 3500
 COORD_NO_DIGIT = 0.4  # of the brightest digit: darker than this, that place is empty (measured 0.13-0.2 empty, 0.81 and more with a digit)
 COORD_STILL = 5  # the same weak reading this many times running: believed while nothing else is known
@@ -228,6 +236,17 @@ POS_LOST_WARN = 60.0  # s without a sure reading of the coordinates, macro on: a
 CAUSE_PL = {"player": "gracz", "keeper": "Gamekeeper", "mimic": "Mimiki"}
 DEATHS_WINDOW = 300.0  # s: a second death within this at the spot is a notification (players camped it: Spade, CoronA, MaarrK)
 SPOT_MOVED = 25.0  # units: a spot saved this far from the last one is a notification (misread spots 80-200 units off were walked back to)
+# Level mode.
+LEVEL_LAG = 0.4  # s the coordinates are behind on a run, besides the time since they were read
+LEVEL_BLIND = 1.5  # s of a run without a new reading of the coordinates before it stops: no running where it cannot tell where it is
+LEVEL_STALE = 6.0  # s since the last reading, standing: older than this it goes nowhere, only hits what is in reach
+LEVEL_STUCK = 1.2  # s of W without a unit and a half of ground: something is in the way
+LEVEL_HOME_NEAR = 30.0  # units from home from where it goes in short steps, each checked: a run the wrong way was 30 units long before it showed
+LEVEL_SIDE = (math.radians(65), 0.9)  # round it: the turn aside, s of W that way
+LEVEL_TRIES = 4  # times round something on the way to one mob before it is left alone
+LEVEL_REACH_MAX = 20.0  # s after one mob without coming into its reach before it is left alone
+LEVEL_NUMBERS_MAX = 8.0  # s numbers may hold it from walking to its mob: longer, they are something else
+AVOID_NEAR = 3.0  # units round the place of a mob given up that count as it
 PACE_FAST = 0.033  # s from one look to the next: after the Gamekeeper, walking, shot at
 PACE_WORK = 0.05  # at the spot, the macro hitting
 PACE_IDLE = 0.2  # the macro off, or dead, or the macro alone: to see a start or a death
@@ -257,7 +276,9 @@ COORD_SPLIT = False  # find the digits by the gaps between them
 DIGITS_N = np.array([[-.171,-.171,-.157,-.144,-.138,-.150,-.167,-.170,-.139,.011,.118,.148,.087,-.106,-.163,.019,.153,.127,.102,.164,.028,-.117,.126,.141,-.018,-.147,.087,.095,-.082,.133,.100,-.063,-.161,.036,.102,-.044,.142,.090,-.077,-.166,.021,.105,-.035,.143,.088,-.079,-.165,.019,.105,-.048,.138,.098,-.066,-.162,.035,.103,-.090,.129,.130,-.029,-.153,.078,.098,-.151,.061,.160,.093,.054,.149,.038,-.168,-.131,-.022,.042,.054,.013,-.116],[-.166,-.166,-.165,-.165,-.166,-.166,-.167,-.165,-.155,-.081,.073,.083,-.015,-.125,-.164,-.084,.077,.156,.164,.129,-.037,-.147,-.005,.162,.078,.079,.171,.021,-.126,.041,.165,-.025,-.038,.148,.045,-.101,.076,.153,-.050,-.059,.125,.060,-.101,.076,.156,-.047,-.056,.129,.058,-.121,.046,.167,-.023,-.034,.151,.044,-.096,.000,.163,.087,.091,.169,.003,-.024,-.054,.077,.168,.171,.117,-.072,-.109,-.147,-.119,-.046,-.047,-.094,-.154],[-.124,-.123,-.122,-.113,-.104,-.114,-.125,-.124,-.116,-.041,.098,.152,.064,-.108,-.110,.044,.172,.206,.202,.096,-.104,-.087,.098,.065,.079,.175,.096,-.104,-.121,-.106,-.104,.060,.175,.096,-.104,-.127,-.126,-.115,.059,.175,.096,-.103,-.126,-.125,-.115,.059,.175,.097,-.102,-.115,-.124,-.115,.059,.175,.096,-.103,-.106,-.123,-.114,.059,.175,.096,-.103,-.099,-.007,.031,.118,.191,.142,.020,-.096,.030,.076,.079,.081,.080,.053],[-.121,-.121,-.121,-.120,-.120,-.120,-.120,-.120,-.120,-.087,.075,.097,-.037,-.114,-.108,-.040,.113,.225,.177,-.001,-.108,-.087,.016,.148,.180,.183,.004,-.101,-.094,-.046,.003,.107,.179,.004,-.100,-.115,-.119,-.115,.081,.179,.004,-.100,-.099,-.120,-.117,.081,.179,.004,-.101,-.080,-.118,-.117,.081,.179,.003,-.097,-.082,-.058,.007,.140,.205,.089,-.017,-.085,.019,.155,.222,.247,.199,.081,-.110,-.057,.011,.021,.021,.021,-.027],[-.140,-.139,-.133,-.119,-.111,-.119,-.136,-.125,-.097,.008,.111,.153,.100,-.058,-.111,.039,.172,.162,.115,.165,.084,-.081,.069,.125,-.003,-.121,.045,.136,-.140,-.135,-.127,-.136,-.109,.061,.140,-.140,-.141,-.140,-.121,.022,.162,.074,-.139,-.140,-.117,.031,.166,.162,-.048,-.138,-.109,.043,.169,.145,-.004,-.130,-.125,.027,.160,.136,-.026,-.124,-.141,-.028,.118,.193,.141,.066,.063,.040,-.041,.038,.079,.077,.075,.075,.050],[-.161,-.162,-.163,-.163,-.162,-.161,-.159,-.132,-.138,-.060,.071,.072,-.015,-.129,-.111,-.045,.113,.164,.167,.140,-.042,-.081,.018,.144,.074,.091,.177,.027,-.092,-.053,.004,-.083,.009,.178,.045,-.114,-.161,-.155,-.037,.145,.152,-.034,-.054,-.121,-.039,.142,.115,-.008,-.141,.056,.005,.106,.134,-.031,-.128,-.161,.040,.078,.189,.127,.025,.015,-.057,-.025,.109,.218,.206,.183,.180,.047,-.117,-.072,-.035,-.027,-.027,-.028,-.083],[-.131,-.130,-.125,-.118,-.119,-.125,-.131,-.131,-.079,.030,.130,.159,.106,-.054,-.123,.093,.197,.145,.130,.180,.083,-.069,.098,.092,-.052,-.120,.050,.131,-.131,-.126,-.128,-.133,-.109,.076,.111,-.131,-.131,-.107,.074,.172,.165,-.022,-.129,-.131,-.105,.073,.172,.184,.022,-.126,-.132,-.130,-.112,-.099,.043,.129,-.038,.102,.065,-.069,-.126,.004,.132,-.081,.129,.195,.112,.074,.146,.122,-.115,-.073,-.006,.044,.060,.033,-.064],[-.135,-.136,-.136,-.135,-.135,-.137,-.136,-.135,-.127,-.067,.085,.120,.036,-.098,-.131,-.088,.116,.175,.171,.188,.003,-.120,-.031,.142,.064,.028,.185,.076,-.126,-.083,-.015,-.080,-.049,.181,.070,-.135,-.135,-.126,.032,.194,.162,-.031,-.136,-.135,-.130,-.044,.064,.165,.063,-.119,-.023,.074,-.058,-.083,.129,.111,-.079,-.015,.170,.109,.065,.183,.085,-.046,-.054,.126,.175,.163,.180,.020,-.091,-.119,-.087,-.017,-.000,-.037,-.110],[-.128,-.129,-.130,-.130,-.127,-.113,-.120,-.129,-.128,-.128,-.117,-.042,.131,.060,-.128,-.128,-.126,-.073,.097,.197,.090,-.128,-.129,-.101,.016,.175,.125,.090,-.129,-.120,-.037,.142,.079,.052,.090,-.127,-.075,.079,.138,-.060,.049,.090,-.063,.010,.161,-.013,-.091,.049,.090,.057,.132,.150,.030,.037,.117,.137,.072,.154,.195,.192,.193,.195,.191,-.097,-.094,-.090,-.090,-.070,.055,.098,-.097,-.128,-.128,-.130,-.108,-.027,-.007],[-.126,-.126,-.126,-.126,-.126,-.127,-.127,-.126,-.126,-.126,-.092,.070,.099,-.063,-.117,-.126,-.125,-.014,.172,.185,-.039,-.108,-.126,-.106,.065,.165,.188,-.036,-.103,-.118,-.055,.110,.101,.174,-.036,-.091,-.048,.084,.044,.050,.171,-.035,-.047,.087,.154,.025,.098,.185,.027,-.031,.133,.182,.160,.183,.205,.121,-.047,.036,.056,.063,.114,.184,.063,-.089,-.117,-.128,-.110,.045,.173,-.035,-.107,-.120,-.128,-.122,-.070,-.022,-.094],[-.142,-.142,-.124,-.124,-.125,-.126,-.130,-.124,-.012,.149,.153,.152,.152,.085,-.117,.021,.190,.127,.067,.067,.020,-.110,.036,.170,.003,-.141,-.140,-.140,-.104,.049,.166,.009,-.040,-.034,-.132,-.098,.065,.202,.195,.199,.196,.063,-.109,.010,.091,.040,-.036,.053,.132,-.142,-.137,-.123,-.128,-.136,-.066,.146,-.106,-.007,.022,-.092,-.138,-.052,.135,-.114,.022,.178,.122,.048,.128,.104,-.143,-.113,-.030,.029,.051,.014,-.084],[-.158,-.158,-.158,-.153,-.152,-.152,-.152,-.121,-.089,.112,.150,.151,.148,-.009,-.083,-.057,.185,.150,.105,.102,-.025,-.060,-.036,.192,.023,-.089,-.091,-.118,-.056,-.016,.193,.024,-.027,-.104,-.152,-.055,-.011,.158,.140,.132,.190,-.002,-.063,-.124,-.094,-.102,-.096,.119,.100,.028,-.050,.023,-.101,-.105,.125,.079,-.039,-.041,.164,.104,.096,.196,.021,-.071,-.057,.152,.142,.146,.193,-.019,-.147,-.145,-.088,-.008,-.010,-.063,-.139],[-.168,-.167,-.163,-.150,-.138,-.143,-.162,-.167,-.158,-.055,.081,.141,.106,-.074,-.161,-.041,.124,.167,.125,.155,.066,-.125,.040,.154,.033,-.143,-.075,-.050,-.083,.083,.140,-.027,-.101,-.098,-.158,-.063,.101,.157,.123,.173,.167,.012,-.055,.110,.168,.078,-.038,.061,.107,-.074,.094,.140,-.030,-.152,-.039,.120,-.107,.064,.151,.005,-.159,-.031,.114,-.141,-.003,.146,.130,.042,.100,.087,-.153,-.141,-.061,.025,.047,.013,-.095],[-.168,-.171,-.173,-.173,-.171,-.169,-.169,-.107,-.167,-.123,.052,.121,.043,-.120,-.081,-.118,.031,.181,.189,.182,-.013,-.073,-.053,.122,.108,.014,.055,-.046,-.063,.003,.157,.028,-.092,-.088,-.130,-.044,.042,.183,.153,.137,.147,-.009,-.002,.048,.176,.039,-.051,.101,.081,-.017,.012,.154,.019,-.091,.085,.080,-.067,-.052,.115,.133,.074,.162,.050,-.110,-.112,.042,.173,.155,.152,-.010,-.168,-.170,-.138,-.049,-.027,-.070,-.144],[-.109,-.094,-.083,-.085,-.085,-.083,-.089,-.036,.113,.176,.176,.176,.176,.140,-.044,.089,.143,.143,.145,.165,.174,-.111,-.109,-.107,-.108,-.084,.076,.121,-.111,-.113,-.114,-.107,.014,.170,.028,-.112,-.113,-.113,-.055,.120,.181,-.046,-.113,-.112,-.105,.042,.188,.121,-.096,-.090,-.113,-.065,.112,.191,.044,-.112,-.064,-.111,.003,.168,.159,-.034,-.113,-.087,-.106,.041,.188,.132,-.070,-.113,-.089,-.106,-.004,.085,.028,-.099,-.113],[-.125,-.124,-.123,-.122,-.123,-.123,-.122,-.072,.034,.134,.160,.160,.158,.050,-.025,.062,.174,.204,.213,.238,.114,-.013,-.034,.025,.045,.105,.207,.084,-.030,-.120,-.124,-.085,.111,.193,.008,-.046,-.116,-.120,.016,.194,.106,-.081,-.010,-.113,-.095,.117,.165,-.014,-.107,.008,-.111,-.054,.163,.100,-.064,-.106,-.017,-.111,-.020,.185,.049,-.095,-.111,-.060,-.109,.001,.193,.026,-.107,-.119,-.114,-.119,-.081,-.015,-.079,-.120,-.122],[-.177,-.175,-.168,-.155,-.144,-.155,-.171,-.177,-.124,-.009,.094,.138,.085,-.082,-.164,.024,.160,.109,.025,.118,.071,-.107,.085,.147,-.016,-.163,.012,.119,-.145,.058,.160,.030,-.140,.042,.104,-.174,-.104,.060,.165,.173,.155,-.043,-.162,-.021,.123,.132,.080,.134,.041,-.092,.094,.133,-.033,-.135,-.004,.116,-.061,.116,.126,-.065,-.170,-.029,.124,-.117,.062,.162,.067,-.028,.077,.106,-.139,-.120,-.042,.018,.042,.013,-.086],[-.189,-.189,-.189,-.189,-.189,-.191,-.192,-.181,-.168,-.096,.047,.088,.010,-.142,-.115,-.094,.065,.142,.127,.147,-.023,-.027,-.019,.141,.078,.010,.138,.063,-.026,-.022,.142,.040,-.056,.122,.065,-.123,-.102,.047,.165,.164,.156,-.033,-.027,-.015,.126,.084,.036,.131,.055,.041,.043,.165,-.022,-.100,.082,.099,.009,.010,.155,.068,.001,.128,.078,-.089,-.085,.063,.148,.148,.141,-.005,-.178,-.175,-.138,-.073,-.056,-.092,-.158],[-.154,-.154,-.154,-.154,-.154,-.154,-.153,-.034,-.152,-.104,.072,.176,.084,-.110,-.067,-.115,.061,.182,.155,.210,.015,-.152,-.059,.131,.026,-.102,.081,.084,-.152,-.020,.170,-.002,-.127,.040,.098,-.027,-.092,.077,.138,.069,.154,.116,.079,-.105,-.143,-.036,-.010,.066,.095,.041,-.100,-.062,-.080,-.104,.078,.080,-.034,-.100,.079,.178,.142,.210,.008,-.034,-.100,.079,.178,.142,.210,.008,-.140,-.149,-.103,.005,.036,-.025,-.130]], np.float32)
 # A second 9: with the one above 1279 read as 1278 (pote2 27.12).
 DIGITS_N = np.vstack([DIGITS_N, np.array([-.108,-.122,-.119,-.115,-.111,-.103,-.113,.110,-.123,-.109,-.024,.083,.165,.075,.147,-.117,-.023,.178,.179,.106,.182,.050,-.097,.056,.186,.010,-.115,.081,-.086,-.082,.112,.185,-.037,-.122,.047,-.125,-.104,.034,.192,.064,-.100,.100,-.126,-.120,-.038,.159,.195,.182,.176,-.126,-.128,-.125,-.076,.003,.030,.074,-.126,-.123,-.081,-.029,-.061,-.108,.074,-.124,-.115,-.015,.172,.164,.073,.176,-.122,-.123,-.107,-.020,.050,.072,.005], np.float32)])
-DIGITS_N_OF = np.array([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9])
+# A third, as a window the game is stretched to a little blurs it: 2959 read as 2059 (pote2 27.12).
+DIGITS_N = np.vstack([DIGITS_N, np.array([-.150,-.157,-.161,-.164,-.164,-.164,-.164,-.147,-.143,-.078,.066,.096,.001,-.150,-.129,-.035,.116,.151,.165,.151,-.059,-.079,.032,.168,.053,.062,.179,.018,-.048,.067,.167,-.052,-.034,.141,.055,-.109,.021,.163,.075,.074,.178,.078,-.152,-.097,.005,.085,.090,.152,.061,-.151,-.122,-.077,-.065,-.003,.154,.042,-.094,-.024,.109,.086,.118,.179,-.007,-.037,-.045,.088,.172,.173,.109,-.088,-.123,-.149,-.114,-.056,-.057,-.100,-.152], np.float32)])
+DIGITS_N_OF = np.array([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 9])
 COORD_NATIVE_MIN = 0.88  # fit that makes it that font (0.93-0.99 there; through Parsec up to 0.85, and wrong)
 COORD_FONTS = ((6.0, -1.4, 5.5, 7, (6, 10), DIGITS, np.arange(10)), (6.6, 0.5, 6.5, 8, (7, 11), DIGITS_L, np.append(np.arange(10), [1, 5])),
                (5.94, -1.9, 5.2, 7, (7, 11), DIGITS_N, DIGITS_N_OF), (6.45, -1.45, 5.7, 7, (7, 11), DIGITS_N, DIGITS_N_OF))
@@ -741,8 +762,77 @@ def white_mask(field: list) -> np.ndarray:
     return (mx >= WHITE_LIT) & (d <= WHITE_CHROMA) & stands_out(field)
 
 
+def grey_mask(field: list, look: tuple[int, int] = GREY_LOOKS[0]) -> np.ndarray:
+    """Letters of a grey name: colourless, and right by the black of their rim,
+    which no snow, grass or grey hide has."""
+    _, _, _, d, mx, _ = field
+    dark = mx <= look[1]
+    rim = dark.copy()
+    rim[1:] |= dark[:-1]
+    rim[:-1] |= dark[1:]
+    wide = rim.copy()
+    wide[:, 1:] |= rim[:, :-1]
+    wide[:, :-1] |= rim[:, 1:]
+    return (mx >= look[0]) & (mx < GREY_WHITE) & (d <= GREY_CHROMA) & wide
+
+
+def whole_line(m: np.ndarray, p: dict) -> dict:
+    """A grey plate with all the rows of its letters: the band text_plates
+    keeps may lack the thin ones, and stray pixels are no rows of text."""
+    x, w = p["x"], p["w"]
+    rows = np.count_nonzero(m[:, x : x + w], axis=1) >= 4
+    top = bot = p["y"] + p["h"] // 2
+    while top > 0 and rows[top - 1] and bot - top < 14:
+        top -= 1
+    while bot < len(rows) and rows[bot] and bot - top < 14:
+        bot += 1
+    if bot <= top:
+        return p
+    return dict(p, y=top, h=bot - top, pixels=int(m[top:bot, x : x + w].sum()))
+
+
+def find_letters(mask: np.ndarray, mob: dict, scale: float) -> list[dict]:
+    """Where a taught name's own letters are, pixel by pixel: every lit pixel
+    votes for the places the name would have to be. Names over one another
+    are one plate to text_plates, but two places here."""
+    ty, tx = mob["letters"]
+    if abs(scale - 1) > 0.01:
+        ty, tx = np.round(ty * scale).astype(int), np.round(tx * scale).astype(int)
+    h, w = int(ty.max()) + 1, int(tx.max()) + 1
+    gh, gw = mask.shape
+    # The game sets each letter to the nearest pixel: any may be one aside.
+    near = mask.copy()
+    near[:, 1:] |= mask[:, :-1]
+    near[:, :-1] |= mask[:, 1:]
+    ys, xs = np.nonzero(near)
+    if not len(ys):
+        return []
+    at = ((ys[:, None] - ty + h) * (gw + 2 * w) + (xs[:, None] - tx + w)).ravel()
+    votes = np.bincount(at, minlength=(gh + 2 * h) * (gw + 2 * w))
+    need = GREY_SHAPE_MIN * len(ty)
+    own = np.zeros((h, w), bool)
+    for aside in (-1, 0, 1):
+        own[ty, np.clip(tx + aside, 0, w - 1)] = True
+    out: list[dict] = []
+    tops = np.flatnonzero(votes >= need)
+    for i in tops[np.argsort(-votes[tops])]:
+        y, x = int(i // (gw + 2 * w)) - h, int(i % (gw + 2 * w)) - w
+        if any(abs(o["y"] - y) < 4 * scale and abs(o["x"] - x) < 8 * scale for o in out):
+            continue
+        score = float(votes[i]) / len(ty)
+        if score < GREY_SURE:
+            y0, x0 = max(y, 0), max(x, 0)
+            there = mask[y0 : max(y + h, 0), x0 : max(x + w, 0)]
+            if there.sum() == 0 or (there & own[y0 - y : y0 - y + there.shape[0], x0 - x : x0 - x + there.shape[1]]).sum() < GREY_FIT * there.sum():
+                continue
+        out.append({"x": x, "y": y, "w": w, "h": h, "pixels": int(votes[i]), "score": score})
+    return out
+
+
 def name_mask(game: np.ndarray, hue: float | str, field: list) -> tuple[np.ndarray, bool]:
-    """The mask a taught name is looked for in: by its hue, or white."""
+    """The mask a taught name is looked for in: by its hue, white or grey."""
+    if hue == "grey":
+        return grey_mask(field), True
     if hue == "white":
         return white_mask(field), True
     return mob_mask(game, hue, field)
@@ -994,7 +1084,25 @@ def detect(rgb: np.ndarray, kind: str = "gamekeeper", mobs: list[dict] | None = 
         # Mobs taught with names of one colour (the same mob taught twice, or
         # one kind at several levels) share the mask and the search.
         groups: dict = {}
+        grey = [m for m in mobs or [] if m["hue"] == "grey"]
+        for look in {m["look"] for m in grey}:
+            mask = grey_mask(field, look)
+            for x0, y0, x1, y1 in (*EXCLUDE, GREY_EXCLUDE):
+                mask[int(y0 * gh) : int(y1 * gh), int(x0 * gw) : int(x1 * gw)] = False
+            if int(mask.sum()) > 0.03 * mask.size:
+                continue
+            for mob in (m for m in grey if m["look"] == look):
+                for p in find_letters(mask, mob, scale):
+                    # "Lv. 85 Gnoll Warrior" and "Lv. 86 Gnoll Knight" share letters: the better fit has it.
+                    twin = next((q for q in plates if abs(q["x"] - p["x"]) < 12 * scale and abs(q["y"] - p["y"]) < 6 * scale), None)
+                    p.update(mob=mob["id"], near=mob["near"], score=round(p["score"], 2))
+                    if twin is None:
+                        plates.append(p)
+                    elif p["score"] > twin["score"]:
+                        twin.update(p)
         for mob in mobs or []:
+            if mob["hue"] == "grey":
+                continue
             if mob["hue"] == "white":
                 groups.setdefault("white", []).append(mob)
                 continue
@@ -1040,12 +1148,18 @@ def load_mobs(path: str = MOBS_FILE) -> list[dict]:
     except (OSError, ValueError):
         return []
     mobs = [dict(m, template=np.array(m["template"], np.float32)) for m in raw if isinstance(m, dict) and "template" in m]
+    for m in mobs:
+        if m.get("bits"):
+            m["hue"] = "grey"  # a number in the file: a guard still running an older version chokes on a word
+            m["look"] = tuple(m.get("look", GREY_LOOKS[0]))
+            m["letters"] = np.nonzero(np.array([[c == "#" for c in row] for row in m["bits"]]))
+    mobs = [m for m in mobs if m["hue"] != "grey" or "letters" in m]
     if path != MOBS_FILE:
         return mobs  # leaders: followed at the distance taught, no reach to work out
     # The same name taught more than once, from different distances: it is
     # one mob, to be approached as close as the nearest teaching says.
     for m in mobs:
-        same = [o for o in mobs if abs(wrap(math.radians(o["hue"] - m["hue"]))) <= math.radians(6) and abs(o["width"] - m["width"]) <= 0.1 * m["width"]]
+        same = [o for o in mobs if (o["hue"] == m["hue"] if "grey" in (o["hue"], m["hue"]) else abs(wrap(math.radians(o["hue"] - m["hue"]))) <= math.radians(6)) and abs(o["width"] - m["width"]) <= 0.1 * m["width"]]
         # Taught from afar, the name was far on screen too: a melee reach is
         # NEAR at most, and walking into the mob stops the character anyway.
         # Live on main the macro only hit once the mob's body stopped the
@@ -1069,12 +1183,22 @@ def teach(screen: Screen, instance: str, leader: bool = False) -> int:
     crosshair, of any colour. The character should stand as close as it
     needs to hit the mob, so that the name's distance on screen can serve as
     the reach. Appends to MOBS_FILE and saves a thumbnail; prints the entry."""
-    rgb = screen.grab()
+    whole = screen.grab()
+    rgb = whole.copy()
+    # The character's own HP panel is no name: its red bar was taught five
+    # times over in place of a mob with a grey one (pote1 27.12).
+    hp_fraction(rgb)
+    hide_hp_panel(rgb)
+    if HP_AT is not None:  # nor is the row of skills under it
+        k = game_rect(rgb.shape[1], rgb.shape[0])[3] / 1080
+        rgb[HP_AT[0] : HP_AT[0] + round(130 * k), max(HP_AT[1] - round(130 * k), 0) : HP_AT[2] + round(110 * k)] = 0
     sh, sw, _ = rgb.shape
     gx, gy, gw, gh = game_rect(sw, sh)
     scale = gh / 1080
     game = rgb[gy : gy + gh, gx : gx + gw]
     field = hue_field(game)
+    bars = hp_bars(rgb)
+    looks: list[tuple[int, int]] = []
     found = []
     # One colour at a time, as the hunt will look: a name next to something
     # else of a strong colour (a chest) would otherwise merge with it. Names
@@ -1083,12 +1207,22 @@ def teach(screen: Screen, instance: str, leader: bool = False) -> int:
         # A player's name is white: no hue to look it up by.
         if leader:
             yield "white", *name_mask(game, "white", field)
+        else:
+            for look in GREY_LOOKS:
+                if found and min(found, key=lambda f: f[0])[1]["pixels"] >= GREY_SHARP:
+                    break
+                found.clear()  # a few strokes of a blurred name: the other look shows it whole
+                looks[:] = [look]
+                yield "grey", grey_mask(field, look), True
         for hue in range(0, 360, 4):
             yield hue, *mob_mask(game, hue, field)
 
     for hue, m, strokes in passes():
         # Lit enough: dark red names (aggressive mobs) reach only about 140.
+        grey = hue == "grey"
         for p in text_plates(game, m, scale, (12, 260), TEACH_LIT, dark_ground=False, strict=hue != "white", strokes=strokes):
+            if grey:
+                p = whole_line(m, p)
             fill = float(m[p["y"] : p["y"] + p["h"], p["x"] : p["x"] + p["w"]].mean())
             # A bar (the HP bar over the character) is solid or tall; a name
             # is one line of text, 8-12 px at 1080p.
@@ -1099,15 +1233,22 @@ def teach(screen: Screen, instance: str, leader: bool = False) -> int:
             # for pale grass or a shaded part of a name.
             reg = (slice(p["y"], p["y"] + p["h"]), slice(p["x"], p["x"] + p["w"]))
             _, v90, rgb_mean = plate_colour(game[reg], m[reg])
+            if grey and (v90 >= GREY_WHITE or not text_like(m[reg], scale)):
+                continue
             vivid = (max(rgb_mean) - min(rgb_mean)) / max(max(rgb_mean), 1)
-            if v90 < 170 and vivid < VIVID and not (vivid >= PALE_SAT and pale_around(game, p, m)):
+            if not grey and v90 < 170 and vivid < VIVID and not (vivid >= PALE_SAT and pale_around(game, p, m)):
                 continue
             dx, dy = p["x"] + p["w"] / 2 - gw / 2, p["y"] + p["h"] / 2 - gh / 2
             if dx * dx + dy * dy > (0.45 * gh) ** 2:
                 continue
             # The character itself stands under the crosshair: a glint on
             # its armour is not a name.
-            if abs(dx) < 70 * scale and -100 * scale < dy < 150 * scale:
+            # A wounded mob's HP bar, right under its name, is no name either.
+            if not grey and hue != "white" and any(abs(b[0] - dx) < 60 * scale and abs(b[1] - dy) < 8 * scale for b in bars):
+                continue
+            if grey and abs(dx) < 45 * scale and -65 * scale < dy < 20 * scale:
+                continue  # the character's own name: white, but its thin strokes are grey
+            if not grey and abs(dx) < 70 * scale and -100 * scale < dy < 150 * scale:
                 continue
             # The same name shows in a few neighbouring passes, whole in the
             # middle one and in parts at the edges: keep the fullest.
@@ -1148,10 +1289,10 @@ def teach(screen: Screen, instance: str, leader: bool = False) -> int:
     for d, p, m, pass_hue in sorted(found, key=lambda f: f[0]):
         region = (slice(p["y"], p["y"] + p["h"]), slice(p["x"], p["x"] + p["w"]))
         hue, v90, colour = plate_colour(game[region], m[region])
-        if pass_hue == "white":
-            hue = "white"
-        mask, _ = name_mask(game, hue, field)
-        q = again(hue, p, v90)
+        if pass_hue in ("white", "grey"):
+            hue = pass_hue
+        mask = m if hue == "grey" else name_mask(game, hue, field)[0]
+        q = p if hue == "grey" else again(hue, p, v90)
         if q is None:
             # The mean hue may pull in a like-coloured hide; the pass found it.
             hue, q = pass_hue, again(pass_hue, p, v90)
@@ -1180,9 +1321,9 @@ def teach(screen: Screen, instance: str, leader: bool = False) -> int:
     thumb = os.path.join(thumbs, f"{kind}-{num}.png")
     cx, top = p["x"] + p["w"] // 2, p["y"]
     # The name and the whole mob under it.
-    crop = game[max(top - round(20 * scale), 0) : top + round(170 * scale), max(cx - round(110 * scale), 0) : cx + round(110 * scale)]
+    crop = whole[gy : gy + gh, gx : gx + gw][max(top - round(20 * scale), 0) : top + round(170 * scale), max(cx - round(110 * scale), 0) : cx + round(110 * scale)]
     write_png(thumb, np.ascontiguousarray(crop))
-    write_png(os.path.join(thumbs, f"{kind}-{num}-frame.png"), rgb)  # the whole picture, to check the hunt's eyes later
+    write_png(os.path.join(thumbs, f"{kind}-{num}-frame.png"), whole)  # the whole picture, to check the hunt's eyes later
     # A leader is followed as close as he stood when taught; a mob is hit from there.
     if leader:
         cx, cy = p["x"] + p["w"] / 2 - gw / 2, p["y"] + p["h"] / 2 - gh / 2
@@ -1190,17 +1331,20 @@ def teach(screen: Screen, instance: str, leader: bool = False) -> int:
     else:
         near = round(max(60.0, min(NEAR, 1.15 * d / scale)))
     entry = {
-        "id": f"{kind}-{num}", "hue": hue if hue == "white" else round(hue, 1), "colour": colour, "v90": v90,
+        "id": f"{kind}-{num}", "hue": hue if isinstance(hue, str) else round(hue, 1), "colour": colour, "v90": v90,
         "width": round(width, 1), "height": round(p["h"] / scale, 1),
         "near": near, "grid": list(grid), "template": [round(float(v), 4) for v in template],
         "thumb": thumb, "instance": instance, "taught": time.strftime("%Y-%m-%d %H:%M"),
     }
+    if hue == "grey":
+        entry["hue"], entry["look"] = 0.0, list(looks[0])
+        entry["bits"] = ["".join("#" if v else "." for v in row) for row in mask[p["y"] : p["y"] + p["h"], p["x"] : p["x"] + p["w"]]]
     mobs.append(entry)
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(mobs, f, indent=1)
     os.replace(tmp, path)
-    print(json.dumps({"event": "taught", **{k: v for k, v in entry.items() if k != "template"}}), flush=True)
+    print(json.dumps({"event": "taught", **{k: v for k, v in entry.items() if k not in ("template", "bits")}}), flush=True)
     return 0
 
 
@@ -1272,8 +1416,10 @@ class Scanner:
                 found = hp_bars(rgb) if name == "bars" else detect(rgb, name, mobs)
             conn.send(found)
 
-    def look(self, rgb: np.ndarray, mobs: list[dict], still: bool, now: float) -> tuple[list, list, list]:
+    def look(self, rgb: np.ndarray, mobs: list[dict], still: bool, now: float, only: tuple = PARTS) -> tuple[list, list, list]:
         for p in self.parts:
+            if p["name"] not in only:
+                continue
             if p["busy"] and p["conn"].poll():
                 found, p["busy"] = p["conn"].recv(), False
                 if p["name"] == "numbers":
@@ -2589,6 +2735,13 @@ class Follower:
         self.nudges = 0  # steps forward taken for want of damage numbers
         self.nudged_at = 0.0
         self.avoid = []  # (angle round the character, distance, until) of mobs given up: unreachable from here
+        self.hunt_from = None  # level: when it set out after the mob it is at
+        self.body = 0.0  # px: stopped this far from the name of the mob hunted, by its body
+        self.hunt_tries = 0  # times it went round something on the way there
+        self.mark = None  # (x, y, when) it last got on, on this walk
+        self.side = None  # (until, turn to undo): on its way round something
+        self.side_way = 1  # which way round next
+        self.round_way = 1  # which way round things on the walk home
         self.swept = False  # looked round for leftovers since the last fight
         self.look_out = False  # the look round under way is for the Gamekeeper
         self.fought, self.clear_since = False, None  # a fight since the last look round; nothing at hand since when
@@ -2606,7 +2759,7 @@ class Follower:
             self.walking = None
             self.land_button()  # back to the macro
             # A straight run says which way the camera looks in the coordinates.
-            if self.walk_from and self.pos and math.hypot(self.pos[0] - self.walk_from[0], self.pos[1] - self.walk_from[1]) >= 6:
+            if self.walk_from and self.pos and math.hypot(self.pos[0] - self.walk_from[0], self.pos[1] - self.walk_from[1]) >= (4 if self.mode == "level" else 6):
                 self.compass = (math.atan2(self.pos[1] - self.walk_from[1], self.pos[0] - self.walk_from[0]), self.yaw)
 
     def free_button(self) -> bool:
@@ -2794,7 +2947,7 @@ class Follower:
         if self.mode == "follow":
             return  # its place is by the leader, wherever he went
         self.stop()
-        self.sweep = self.lock = self.arrived = None
+        self.sweep = self.lock = self.arrived = self.side = None
         self.home, self.returning = to, now
         self.heading_from = self.heading = self.step_from = None
         self.home_turns = self.step_stuck = 0
@@ -2813,6 +2966,7 @@ class Follower:
             self.face_spot()
         else:
             log("home-gave-up", pos=[x, y], home=list(self.home))
+            self.round_way = -self.round_way  # the next try goes round things the other way
         self.returning = self.home = self.heading_from = None
         self.next_sweep = time.time() + SWEEP_EVERY
         if self.paused_macro:
@@ -2829,8 +2983,13 @@ class Follower:
         if now - self.returning > RETURN_MAX:
             self.end_walk(left <= HOME_OK)
             return
-        if left < HOME_NEAR:
+        if left < (LEVEL_HOME_NEAR if self.mode == "level" else HOME_NEAR):
             self.home_near(left, now)
+            return
+        if self.mode == "level" and self.walking is not None and now - max(self.pos_time, self.walking) > 2 * LEVEL_BLIND:
+            self.stop()  # nothing read: no running blind
+            return
+        if self.mode == "level" and self.walking is None and now - self.pos_time > LEVEL_BLIND:
             return
         if self.walking is None:
             if self.heading_from is None and self.compass is not None:
@@ -2911,9 +3070,10 @@ class Follower:
         self.stuck_n = min(self.stuck_n + 1, 6)
         self.stuck_at = now
         self.stop()
-        self.turn(math.pi / 2, 0.7, now)
+        way = self.round_way if self.mode == "level" else 1
+        self.turn(way * math.pi / 2, 0.7, now)
         if self.heading is not None:
-            self.heading -= math.pi / 2
+            self.heading -= way * math.pi / 2
         self.detour_until = now + 2.0 + 2.0 * self.stuck_n
         self.heading_wait = now + HEADING_LAG + 0.7
         log("home-stuck", pos=list(self.pos), n=self.stuck_n)
@@ -2923,8 +3083,8 @@ class Follower:
             self.stop()
             self.settle_until = now + SETTLE
             return
-        if now < self.settle_until:
-            return
+        if now < self.settle_until or (self.mode == "level" and self.pos_time < self.settle_until - 0.5):
+            return  # level: not on an old reading either
         (hx, hy), (x, y) = self.home, self.pos
         if self.step_from is not None:
             fx, fy = self.step_from
@@ -2960,7 +3120,10 @@ class Follower:
                 self.home_turns += 1
                 log("home-turn", pos=[x, y], err=round(math.degrees(err)), left=round(left))
         self.step_from = (x, y)
-        self.short_step(min(0.9, max(0.12, 0.7 * left / RUN_SPEED)))
+        seconds = min(0.9, max(0.12, 0.7 * left / RUN_SPEED))
+        if self.mode == "level" and self.heading is None:
+            seconds = min(seconds, 0.35)  # any way at all, only to see which it is: long, it went off the range
+        self.short_step(seconds)
 
     def short_step(self, seconds: float) -> None:
         """W for so long, then wait for the picture."""
@@ -3141,10 +3304,6 @@ class Follower:
         dx, dy = self.where(h)
         return math.hypot(dx, dy - CHAR_DY)
 
-    def out_of_range(self) -> bool:
-        # Early: the coordinates lag a second behind eight units a second.
-        return self.range <= 0 or self.off_spot() + min(RANGE_MARGIN, 0.4 * self.range) >= self.range
-
     def note_numbers(self, rgb: np.ndarray, now: float) -> None:
         """Are blows landing? White numbers are told from the white of the
         sky by being new, so only a still camera can see them."""
@@ -3286,6 +3445,8 @@ class Follower:
             ahead = abs(angle) <= math.radians(70)
         else:
             ahead = now >= self.next_turn and abs(angle) <= FRONT + math.radians(15 if self.walking is not None else 0)
+        if self.walking is not None and self.mode == "level" and keeper is False and angle and abs(angle) > FRONT:
+            self.walk_from = self.pos  # turned on the run: the straight stretch the compass is read off starts here
         if self.walking is not None:
             # The macro presses the button anew at the start of every pass, some
             # 10 s apart: with W held the character then stands on the spot and
@@ -3295,7 +3456,7 @@ class Follower:
             if self.free_button():
                 log("button-up", dist=round(d))
             self.walk_min = min(self.walk_min, d)
-            if self.walk_from and self.pos and now - self.walking > (1.5 if keeper else 2.5) and self.pos_time > self.walking + (0.8 if keeper else 1.5) \
+            if kind != "mob" and self.walk_from and self.pos and now - self.walking > (1.5 if keeper else 2.5) and self.pos_time > self.walking + (0.8 if keeper else 1.5) \
                     and math.hypot(self.pos[0] - self.walk_from[0], self.pos[1] - self.walk_from[1]) <= 1:
                 self.stop()
                 if keeper:
@@ -3346,7 +3507,7 @@ class Follower:
                 self.land_at = time.time() + STEP_LIFT
                 self.step_until = time.time() + KEEPER_LOOK
             return
-        if d > near and ahead and (keeper or self.mode == "follow" or not self.out_of_range()):  # he is hunted wherever he stands, the leader followed
+        if d > near and ahead and (keeper or self.mode == "follow" or self.placed(now)):  # he is hunted wherever he stands, the leader followed
             if self.walking is None:
                 # The macro's held button roots a fighting character: W alone
                 # would not move it out of the crowd to him.
@@ -3397,8 +3558,7 @@ class Follower:
         silent = now - max(self.arrived, self.numbers_at)
         if silent > GIVE_UP:
             log("no-damage", mob=self.lock_mob, dist=round(d), gave_up=True)
-            self.avoid.append((self.yaw + math.atan2(dx, REF_Y - dy), d, now + AVOID_FOR))
-            self.lock = self.arrived = None
+            self.give_up("no-damage", dx, dy, d, now)
         elif silent > NO_DAMAGE and now - self.nudged_at > NO_DAMAGE and self.nudges < 2:
             self.nudges += 1
             self.nudged_at = now
@@ -3724,6 +3884,8 @@ class Follower:
     def targets(self, rgb: np.ndarray, now: float) -> list[dict]:
         """What can be hunted: taught names, wounded ones marked, and HP bars
         whose name is lost in a crowd, within the range from the spot."""
+        rgb = rgb.copy()
+        hide_hp_panel(rgb)  # its red bar is no wounded mob
         plates = detect(rgb, "mob", self.mobs)
         bars = hp_bars(rgb)
         out = []
@@ -3739,18 +3901,136 @@ class Follower:
         kept = []
         for c in out:
             c["d"] = math.hypot(c["dx"], c["dy"] - CHAR_DY)
-            if any(abs(wrap(self.yaw + math.atan2(c["dx"], REF_Y - c["dy"]) - a[0])) < AVOID_ANGLE and abs(c["d"] - a[1]) < 120 for a in self.avoid):
+            place = self.place_of(c["dx"], c["dy"], c["d"])
+            if any(self.given_up(a, c, place) for a in self.avoid):
                 continue
-            # How far it is from the spot, at worst: straight on from here.
-            if self.out_of_range():
-                if c["d"] > c["near"]:
-                    continue  # at the edge: only what it can hit from here
-            elif c["d"] > c["near"] + 40 and self.off_spot() + c["d"] / PX_PER_M > self.range + 2:
-                continue
+            if c["d"] > c["near"]:
+                # Only what it can hit from inside the range: a mob past the
+                # edge was run at, never reached, and run at again for ever.
+                go = (c["d"] - c["near"]) / PX_PER_M
+                if not self.placed(now) or self.range <= 0:
+                    continue
+                if place is not None:
+                    # Where it would stand to hit it, on the line from here.
+                    part = go / max(c["d"] / PX_PER_M, 0.1)
+                    x, y = self.pos[0] + part * (place[0] - self.pos[0]), self.pos[1] + part * (place[1] - self.pos[1])
+                    if math.hypot(x - self.anchor[0], y - self.anchor[1]) > self.range - 1:
+                        continue
+                elif self.off_spot() + go > self.range - 1:
+                    continue  # at worst: straight on from the spot
             kept.append(c)
         return kept
 
+    def placed(self, now: float) -> bool:
+        """It knows where it is and where its place is: else it goes nowhere."""
+        return self.anchor is not None and self.pos is not None and now - self.pos_time < LEVEL_STALE
+
+    def facing(self) -> float | None:
+        """The way it looks in the coordinates, once a run has shown it."""
+        return None if self.compass is None else self.compass[0] - (self.yaw - self.compass[1])
+
+    def place_of(self, dx: float, dy: float, d: float) -> tuple[float, float] | None:
+        """About where in the coordinates something on the screen stands."""
+        way = self.facing()
+        if way is None or self.pos is None:
+            return None
+        a = way - math.atan2(dx, CHAR_DY - dy)
+        return self.pos[0] + d / PX_PER_M * math.cos(a), self.pos[1] + d / PX_PER_M * math.sin(a)
+
+    def given_up(self, a: tuple, c: dict, place: tuple[float, float] | None) -> bool:
+        """Whether this is the mob given up: by its place, which holds from
+        wherever it looks, else by the way it stood from here."""
+        if len(a) > 3 and a[3] is not None and place is not None:
+            return math.hypot(place[0] - a[3][0], place[1] - a[3][1]) < AVOID_NEAR
+        return abs(wrap(self.yaw + math.atan2(c["dx"], REF_Y - c["dy"]) - a[0])) < AVOID_ANGLE and abs(c["d"] - a[1]) < 120
+
+    def give_up(self, why: str, dx: float, dy: float, d: float, now: float) -> None:
+        """Leave this mob alone for a while: the next one, or home."""
+        self.stop()
+        log("leave", why=why, mob=self.lock_mob, dist=round(d), pos=self.pos and list(self.pos))
+        self.avoid.append((self.yaw + math.atan2(dx, REF_Y - dy), d, now + AVOID_FOR, self.place_of(dx, dy, d)))
+        self.lock = self.arrived = self.hunt_from = None
+
+    def leaving(self, now: float) -> bool:
+        """On a run: by the time the stop lands it would be out of the range.
+        The coordinates are behind, so from where it must be by now."""
+        ahead = RUN_SPEED * (min(now - self.pos_time, LEVEL_BLIND) + LEVEL_LAG)
+        way = self.facing()
+        if way is None:
+            return self.off_spot() + ahead > self.range
+        x, y = self.pos[0] + ahead * math.cos(way) - self.anchor[0], self.pos[1] + ahead * math.sin(way) - self.anchor[1]
+        return math.hypot(x, y) > max(self.range, self.off_spot())  # inward it may go from anywhere
+
+    def level_walk(self, now: float) -> str | None:
+        """Watches a run: why it has to end, or None."""
+        if self.walking is None:
+            self.mark = None
+            return None
+        if not self.placed(now) or now - max(self.pos_time, self.walking) > LEVEL_BLIND:
+            return "blind"
+        if self.leaving(now):
+            return "edge"
+        if self.mark is None or math.hypot(self.pos[0] - self.mark[0], self.pos[1] - self.mark[1]) >= 1.5:
+            self.mark = (self.pos[0], self.pos[1], now)
+        elif self.pos_time - self.mark[2] > LEVEL_STUCK:
+            return "stuck"
+        return None
+
+    def go_aside(self, now: float) -> None:
+        """Round what is in the way: a turn, some steps, and back at the mob.
+        Not where that would leave the range: then the other way."""
+        self.stop()
+        turn, seconds = LEVEL_SIDE
+        way = self.facing()
+        seconds *= 1 + 0.5 * (self.hunt_tries // 2)
+        if way is not None:
+            def end(sign: int) -> float:
+                a = way - sign * turn
+                return math.hypot(self.pos[0] + RUN_SPEED * seconds * math.cos(a) - self.anchor[0], self.pos[1] + RUN_SPEED * seconds * math.sin(a) - self.anchor[1])
+            if end(self.side_way) > self.range and end(-self.side_way) < end(self.side_way):
+                self.side_way = -self.side_way
+        self.turn(self.side_way * turn, 0.2, now)
+        log("aside", way=self.side_way, n=self.hunt_tries, pos=list(self.pos))
+        self.free_button()
+        self.inp.key(KEY_W, True)
+        now = time.time()
+        self.walking, self.walk_from, self.walk_min, self.mark = now, self.pos, 1e9, None
+        self.side = (now + seconds, -self.side_way * turn)
+        if self.hunt_tries % 2 == 0:
+            self.side_way = -self.side_way  # twice one way, then the other
+
     def level_step(self, rgb: np.ndarray, now: float) -> None:
+        if self.scanner is not None:
+            # The damage numbers are seen in its process: never asked in this
+            # mode, it took every blow for a miss and left every mob after 9 s.
+            still = self.walking is None and now >= self.next_turn and self.sweep is None
+            self.scanner.look(rgb, self.mobs, still, now, only=("numbers",))
+        end = self.level_walk(now)
+        if self.side is not None:
+            until, back = self.side
+            if self.walking is not None and end is None and now < until:
+                return
+            self.stop()
+            self.side = None
+            if now < until + 1.0:  # not after a fight with the Gamekeeper came between
+                self.turn(back, 0.2, now)
+            return
+        if end is not None:
+            self.stop()
+            if self.lock is None:
+                return
+            d = math.hypot(self.lock[0], self.lock[1] - CHAR_DY)
+            if end == "stuck" and d <= MOB_BODY and self.side is None and abs(math.atan2(self.lock[0], REF_Y - self.lock[1])) < FRONT:
+                # A big mob's body stops the character with its name still far
+                # over it: this is in reach. If not, no numbers show, and it is left.
+                self.body = d + 25
+                log("body", mob=self.lock_mob, dist=round(d), pos=self.pos and list(self.pos))
+            elif end == "stuck" and self.hunt_tries < LEVEL_TRIES:
+                self.hunt_tries += 1
+                self.go_aside(now)
+            elif end != "blind":
+                self.give_up(end, *self.lock, math.hypot(self.lock[0], self.lock[1] - CHAR_DY), now)
+            return
         if self.look_out:
             # Looking round for the Gamekeeper: to the end, mobs or no mobs.
             self.look_out = self.sweep_step(now)
@@ -3780,9 +4060,11 @@ class Follower:
         if hit is None and self.lock is None and cands:
             hit = min(cands, key=lambda c: c["d"] - (WOUNDED_BONUS if c["wounded"] else 0))
             self.arrived = None
+            self.hunt_from, self.hunt_tries, self.body = now, 0, 0.0
             log("target", kind="mob", mob=hit["mob"], wounded=hit["wounded"], dx=round(hit["dx"]), dist=round(hit["d"]))
         if hit is None:
-            self.stop()
+            if self.lock is None or now - self.lock_seen > 0.3:  # a name drops out of a frame now and then: run on
+                self.stop()
             if self.lock is None and not fighting:
                 self.idle(now)
             return
@@ -3790,17 +4072,35 @@ class Follower:
         self.swept = False
         self.idle_wait = MIMIC_RESPAWN
         self.lock, self.lock_seen, self.lock_mob = (hit["dx"], hit["dy"]), now, hit["mob"]
+        hit["near"] = max(hit["near"], self.body)
         if hit["d"] <= hit["near"]:
+            self.hunt_from = now  # there: the time to reach it starts anew if it moves off
             self.fight(hit["dx"], hit["dy"], hit["d"], now)
-        elif fighting and self.walking is None:
+            return
+        self.hunt_from = self.hunt_from or now
+        if now - self.hunt_from > LEVEL_REACH_MAX:
+            self.give_up("unreached", hit["dx"], hit["dy"], hit["d"], now)
+        elif fighting and self.walking is None and now - self.hunt_from < LEVEL_NUMBERS_MAX:
             pass  # blows are landing on something: finish here first
-        elif self.out_of_range():
-            self.stop()
-            self.lock = None
         else:
             self.arrived = None
             self.check_turn_landed(hit["dx"], hit["dy"], now)
             self.approach("mob", hit["dx"], hit["dy"], hit["d"], hit["near"], now)
+
+    def home_attacked(self, rgb: np.ndarray, now: float) -> bool:
+        """On the walk home the macro is off: a mob in reach that hits it is
+        fought first, or it is beaten all the way back."""
+        if now - self.hp_fell >= 0.5 or now - self.returning < 1.0 or now < self.next_turn:
+            return False
+        if not any(c["d"] <= c["near"] for c in self.targets(rgb, now)):
+            return False
+        log("home-fight", pos=self.pos and list(self.pos))
+        self.stop()
+        self.returning = self.home = self.heading_from = None
+        if self.paused_macro:
+            self.paused_macro = False
+            self.resume_macro()
+        return True
 
     def idle(self, now: float) -> None:
         """Nothing in view: one look round for what is left, then home, then
@@ -3960,8 +4260,12 @@ class Follower:
         if self.keeper_step(rgb, keeper, now) and self.returning is None:
             return
         if self.returning is not None:
+            if self.mode == "level" and self.home_attacked(rgb, now):
+                return
             if self.pos is not None:
                 self.go_home(now)
+            elif now - self.returning > RETURN_MAX:
+                self.end_walk(False)  # or it stood for good, the macro paused
             return
         if self.mode == "spot":
             self.spot_step(rgb, now)
